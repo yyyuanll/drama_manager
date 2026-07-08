@@ -1,0 +1,99 @@
+version: "3.8"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: dm-store-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: DmStore@2024
+      MYSQL_DATABASE: dm_store
+      MYSQL_USER: dmstore
+      MYSQL_PASSWORD: DmStore@2024
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./dm-store-admin/src/main/resources/db:/docker-entrypoint-initdb.d:ro
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --default-time-zone=+08:00
+      --lower_case_table_names=1
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - dm-store-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: dm-store-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - dm-store-network
+
+  dm-store-api:
+    build:
+      context: ./dm-store-admin
+      dockerfile: Dockerfile
+    container_name: dm-store-api
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DB: dm_store
+      MYSQL_USER: dmstore
+      MYSQL_PASSWORD: DmStore@2024
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD:
+      JWT_SECRET: ${JWT_SECRET:-dm-store-jwt-secret-prod-2024}
+      JAVA_OPTS: "-Xms512m -Xmx1024m -XX:+UseG1GC"
+    ports:
+      - "8080:8080"
+    networks:
+      - dm-store-network
+
+  dm-store-web:
+    build:
+      context: ./dm-store-web
+      dockerfile: Dockerfile
+    container_name: dm-store-web
+    restart: unless-stopped
+    depends_on:
+      - dm-store-api
+    ports:
+      - "80:80"
+    networks:
+      - dm-store-network
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  dm-store-network:
+    driver: bridge

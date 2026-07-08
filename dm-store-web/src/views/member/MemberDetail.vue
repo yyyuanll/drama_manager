@@ -1,0 +1,265 @@
+<template>
+  <div class="member-detail">
+    <el-page-header @back="$router.back()" content="会员详情" style="margin-bottom: 16px" />
+
+    <el-tabs v-model="activeTab">
+      <!-- Info Tab -->
+      <el-tab-pane label="会员信息" name="info">
+        <el-card shadow="never" v-loading="loading">
+          <template #header>
+            <div class="card-header">
+              <span>基本信息</span>
+              <span>
+                <el-tag :type="member.status === 1 ? 'success' : 'warning'" size="small">
+                  {{ MEMBER_STATUS[member.status] || '未知' }}
+                </el-tag>
+              </span>
+            </div>
+          </template>
+          <el-descriptions :column="2" border>
+            <el-descriptions-item label="姓名">{{ member.name || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="手机号">{{ member.phone || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="会员等级">
+              <el-tag :type="levelTagType(member.level)" size="small">
+                {{ MEMBER_LEVELS[member.level] || '未知' }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="账户余额">
+              <strong>{{ formatMoney(member.balance) }}</strong>
+            </el-descriptions-item>
+            <el-descriptions-item label="累计消费">{{ formatMoney(member.totalSpent) }}</el-descriptions-item>
+            <el-descriptions-item label="锁人次数">
+              <div class="seat-lock-control">
+                <el-button size="small" :icon="Minus" circle :disabled="seatLockLoading" @click="adjustSeatLock(-1)" />
+                <strong class="seat-lock-value">{{ member.seatLockCount ?? 0 }}</strong>
+                <el-button size="small" type="primary" :icon="Plus" circle :disabled="seatLockLoading" @click="adjustSeatLock(1)" />
+                <span class="seat-lock-tip">（指定场次+DM 的可用次数）</span>
+              </div>
+            </el-descriptions-item>
+            <el-descriptions-item label="注册时间">{{ member.createdAt || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ member.remark || '-' }}</el-descriptions-item>
+          </el-descriptions>
+        </el-card>
+
+        <!-- Level Config Info -->
+        <el-card shadow="never" style="margin-top: 16px" v-if="levelConfig">
+          <template #header>
+            <span>当前等级配置</span>
+          </template>
+          <el-descriptions :column="2" border>
+            <el-descriptions-item label="等级名称">
+              {{ MEMBER_LEVELS[member.level] || '未知' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="折扣率">
+              {{ formatDiscount(levelConfig.discountRate) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="最低消费门槛">
+              {{ formatMoney(levelConfig.minSpent) }}
+            </el-descriptions-item>
+          </el-descriptions>
+        </el-card>
+      </el-tab-pane>
+
+      <!-- Transactions Tab -->
+      <el-tab-pane label="交易记录" name="transactions">
+        <el-card shadow="never">
+          <el-table :data="transactionList" v-loading="txLoading" stripe style="width: 100%">
+            <el-table-column label="类型" width="120">
+              <template #default="{ row }">
+                <el-tag :type="txTypeTag(row.type)" size="small">
+                  {{ TRANSACTION_TYPES[row.type] || '未知' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="金额" width="130">
+              <template #default="{ row }">
+                <span :style="{ color: row.type === 1 || row.type === 3 || row.type === 4 ? '#67c23a' : '#f56c6c' }">
+                  {{ (row.type === 1 || row.type === 3 || row.type === 4 ? '+' : '-') + formatMoney(row.amount) }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="交易前余额" width="130">
+              <template #default="{ row }">
+                {{ formatMoney(row.balanceBefore) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="交易后余额" width="130">
+              <template #default="{ row }">
+                {{ formatMoney(row.balanceAfter) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="支付方式" width="100">
+              <template #default="{ row }">
+                {{ row.paymentMethod ? PAYMENT_METHODS[row.paymentMethod] || '未知' : '-' }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="createdAt" label="时间" min-width="160" />
+          </el-table>
+
+          <div class="pagination-wrapper">
+            <el-pagination
+              v-model:current-page="txPager.page"
+              v-model:page-size="txPager.size"
+              :page-sizes="[10, 20, 50]"
+              :total="txPager.total"
+              layout="total, sizes, prev, pager, next, jumper"
+              @size-change="fetchTransactions"
+              @current-change="fetchTransactions"
+            />
+          </div>
+        </el-card>
+      </el-tab-pane>
+    </el-tabs>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Plus, Minus } from '@element-plus/icons-vue'
+import { getMemberDetail, getMemberTransactions, getLevelConfigs, adjustSeatLock as adjustSeatLockApi } from '@/api/member'
+import { formatMoney } from '@/utils/money'
+import { MEMBER_LEVELS, MEMBER_STATUS, TRANSACTION_TYPES, PAYMENT_METHODS } from '@/utils/constants'
+
+const route = useRoute()
+const memberId = route.params.id
+
+const activeTab = ref('info')
+const loading = ref(false)
+
+// --- Member Info ---
+const member = reactive({
+  name: '',
+  phone: '',
+  level: 1,
+  balance: 0,
+  totalSpent: 0,
+  seatLockCount: 0,
+  status: 1,
+  createdAt: '',
+  remark: '',
+})
+
+const levelConfig = ref(null)
+const seatLockLoading = ref(false)
+
+async function adjustSeatLock(delta) {
+  seatLockLoading.value = true
+  try {
+    const after = await adjustSeatLockApi(memberId, delta)
+    member.seatLockCount = after
+    ElMessage.success(delta > 0 ? `已增加锁人次数（当前 ${after}）` : `已减少锁人次数（当前 ${after}）`)
+  } catch (e) {
+    ElMessage.error(e?.message || '操作失败')
+  } finally {
+    seatLockLoading.value = false
+  }
+}
+
+async function fetchMember() {
+  loading.value = true
+  try {
+    const data = await getMemberDetail(memberId)
+    Object.assign(member, data)
+  } catch { /* handled */ } finally {
+    loading.value = false
+  }
+}
+
+async function fetchLevelConfig() {
+  try {
+    const configs = await getLevelConfigs()
+    const list = Array.isArray(configs) ? configs : (configs?.list || configs?.records || [])
+    levelConfig.value = list.find((c) => c.level === member.level) || null
+  } catch { /* handled */ }
+}
+
+function levelTagType(level) {
+  const map = { 1: 'info', 2: '', 3: 'warning', 4: 'danger' }
+  return map[level] || 'info'
+}
+
+function formatDiscount(rate) {
+  if (rate == null) return '-'
+  return (rate / 100).toFixed(2) + '%'
+}
+
+// --- Transactions ---
+const transactionList = ref([])
+const txLoading = ref(false)
+const txPager = reactive({ page: 1, size: 20, total: 0 })
+
+async function fetchTransactions() {
+  txLoading.value = true
+  try {
+    const data = await getMemberTransactions(memberId, {
+      page: txPager.page,
+      size: txPager.size,
+    })
+    if (Array.isArray(data)) {
+      transactionList.value = data
+      txPager.total = data.length
+    } else if (data) {
+      transactionList.value = data.list || data.records || []
+      txPager.total = data.total ?? transactionList.value.length
+    }
+  } catch { /* handled */ } finally {
+    txLoading.value = false
+  }
+}
+
+function txTypeTag(type) {
+  if (type === 1 || type === 3 || type === 4) return 'success'
+  if (type === 2 || type === 5 || type === 6) return 'danger'
+  return 'info'
+}
+
+// --- Watchers ---
+watch(activeTab, (tab) => {
+  if (tab === 'transactions') {
+    fetchTransactions()
+  }
+})
+
+onMounted(() => {
+  fetchMember().then(() => fetchLevelConfig())
+})
+</script>
+
+<style scoped>
+.member-detail {
+  padding: 4px;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.pagination-wrapper {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.seat-lock-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.seat-lock-value {
+  font-size: 18px;
+  min-width: 28px;
+  text-align: center;
+}
+
+.seat-lock-tip {
+  color: #909399;
+  font-size: 12px;
+  margin-left: 4px;
+}
+</style>
