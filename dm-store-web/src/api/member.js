@@ -20,6 +20,10 @@ export function rechargeMember(id, data) {
   return request.post(`/members/${id}/recharge`, data)
 }
 
+export function deductMember(id, data) {
+  return request.post(`/members/${id}/deduct`, data)
+}
+
 export function freezeMember(id) {
   return request.post(`/members/${id}/freeze`)
 }

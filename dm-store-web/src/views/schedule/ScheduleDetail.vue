@@ -35,7 +35,29 @@
         <el-descriptions-item label="备注" :span="2">{{ detail.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
-      <el-divider content-position="left">角色分配</el-divider>
+      <el-divider content-position="left">DM分配</el-divider>
+      <el-descriptions :column="3" border>
+        <el-descriptions-item label="主角DM">
+          <template v-if="dmByRole.lead.length">
+            <el-tag v-for="name in dmByRole.lead" :key="'l-'+name" type="danger" size="small" style="margin-right:6px">{{ name }}</el-tag>
+          </template>
+          <span v-else>-</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="配角DM">
+          <template v-if="dmByRole.support.length">
+            <el-tag v-for="name in dmByRole.support" :key="'s-'+name" type="warning" size="small" style="margin-right:6px">{{ name }}</el-tag>
+          </template>
+          <span v-else>-</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="客串DM">
+          <template v-if="dmByRole.cameo.length">
+            <el-tag v-for="name in dmByRole.cameo" :key="'c-'+name" type="info" size="small" style="margin-right:6px">{{ name }}</el-tag>
+          </template>
+          <span v-else>-</span>
+        </el-descriptions-item>
+      </el-descriptions>
+
+      <el-divider content-position="left">角色分配明细</el-divider>
       <el-table v-if="hasCharacterAssignments" :data="detail.characterAssignments" stripe border>
         <el-table-column label="角色名" prop="characterName" min-width="140" />
         <el-table-column label="类型" width="100">
@@ -47,11 +69,7 @@
         </el-table-column>
         <el-table-column label="担任DM" prop="dmName" min-width="140" />
       </el-table>
-      <el-descriptions v-else :column="3" border>
-        <el-descriptions-item label="主角DM">{{ detail.leadDmName || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="配角DM">{{ (detail.supportDmNames || []).join('、') || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="客串DM">{{ (detail.cameoDmNames || []).join('、') || '-' }}</el-descriptions-item>
-      </el-descriptions>
+      <el-empty v-else description="该剧本未配置角色，按主角/配角/客串DM分配" :image-size="60" />
 
       <div class="meta-footer">
         <span>创建时间：{{ detail.createdAt || '-' }}</span>
@@ -78,6 +96,26 @@ const detail = ref(null)
 const hasCharacterAssignments = computed(
   () => detail.value?.characterAssignments && detail.value.characterAssignments.length > 0
 )
+
+// 按 主角/配角/客串 汇总所有担任DM（优先角色分配，回退遗留字段）
+const dmByRole = computed(() => {
+  const result = { lead: [], support: [], cameo: [] }
+  const d = detail.value
+  if (!d) return result
+  if (d.characterAssignments && d.characterAssignments.length > 0) {
+    for (const a of d.characterAssignments) {
+      if (!a.dmName) continue
+      if (a.roleType === 1) result.lead.push(a.dmName)
+      else if (a.roleType === 2) result.support.push(a.dmName)
+      else if (a.roleType === 3) result.cameo.push(a.dmName)
+    }
+  } else {
+    if (d.leadDmName) result.lead.push(d.leadDmName)
+    result.support = d.supportDmNames ? [...d.supportDmNames] : []
+    result.cameo = d.cameoDmNames ? [...d.cameoDmNames] : []
+  }
+  return result
+})
 
 function roleTagType(roleType) {
   const map = { 1: 'danger', 2: 'warning', 3: 'info' }

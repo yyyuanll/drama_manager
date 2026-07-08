@@ -1,6 +1,7 @@
 package com.dmstore.controller;
 
 import com.dmstore.dto.request.MemberCreateRequest;
+import com.dmstore.dto.request.MemberDeductRequest;
 import com.dmstore.dto.request.MemberQueryRequest;
 import com.dmstore.dto.request.MemberRechargeRequest;
 import com.dmstore.dto.response.ApiResult;
@@ -61,6 +62,14 @@ public class MemberController {
                                      @Valid @RequestBody MemberRechargeRequest request) {
         request.setMemberId(memberId);
         memberService.recharge(request);
+        return ApiResult.success();
+    }
+
+    @PostMapping("/{id}/deduct")
+    public ApiResult<Void> deduct(@PathVariable("id") Long memberId,
+                                   @Valid @RequestBody MemberDeductRequest request) {
+        request.setMemberId(memberId);
+        memberService.deduct(request);
         return ApiResult.success();
     }
 

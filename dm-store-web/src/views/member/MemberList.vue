@@ -87,6 +87,9 @@
             <el-button size="small" type="success" link @click="goRecharge(row.memberId)">
               充值
             </el-button>
+            <el-button size="small" type="danger" link @click="openDeductDialog(row)">
+              扣费
+            </el-button>
             <el-popconfirm
               v-if="row.status === 1"
               title="确定要冻结该会员吗？"
@@ -167,11 +170,56 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- Deduct Dialog -->
+    <el-dialog
+      v-model="deductVisible"
+      title="会员扣费"
+      width="480px"
+      :close-on-click-modal="false"
+    >
+      <el-form
+        ref="deductFormRef"
+        :model="deductForm"
+        :rules="deductRules"
+        label-width="90px"
+      >
+        <el-form-item label="会员">
+          <span>{{ deductTarget.name }}（当前余额 ¥{{ deductTargetBalance }}）</span>
+        </el-form-item>
+        <el-form-item label="扣费金额" prop="amount">
+          <el-input-number
+            v-model="deductForm.amount"
+            :min="0.01"
+            :precision="2"
+            :step="1"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="支付方式" prop="paymentMethod">
+          <el-select v-model="deductForm.paymentMethod" style="width: 100%">
+            <el-option
+              v-for="(label, value) in PAYMENT_METHODS"
+              :key="value"
+              :label="label"
+              :value="Number(value)"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注" prop="remark">
+          <el-input v-model="deductForm.remark" type="textarea" :rows="2" placeholder="选填" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="deductVisible = false">取消</el-button>
+        <el-button type="danger" :loading="deducting" @click="handleDeduct">确认扣费</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -179,9 +227,10 @@ import {
   createMember,
   freezeMember,
   unfreezeMember,
+  deductMember,
 } from '@/api/member'
 import { formatMoney } from '@/utils/money'
-import { MEMBER_LEVELS, MEMBER_STATUS } from '@/utils/constants'
+import { MEMBER_LEVELS, MEMBER_STATUS, PAYMENT_METHODS } from '@/utils/constants'
 
 const router = useRouter()
 
@@ -309,6 +358,54 @@ async function handleAddMember() {
     fetchList()
   } catch { /* handled */ } finally {
     submitting.value = false
+  }
+}
+
+// --- Deduct Dialog ---
+const deductVisible = ref(false)
+const deducting = ref(false)
+const deductFormRef = ref(null)
+const deductTarget = reactive({ memberId: null, name: '', balance: 0 })
+const deductForm = reactive({ amount: null, paymentMethod: 5, remark: '' })
+const deductRules = {
+  amount: [{ required: true, message: '请输入扣费金额', trigger: 'blur' }],
+  paymentMethod: [{ required: true, message: '请选择支付方式', trigger: 'change' }],
+}
+const deductTargetBalance = computed(() => {
+  const n = Number(deductTarget.balance)
+  return isNaN(n) ? '0.00' : n.toFixed(2)
+})
+
+function openDeductDialog(row) {
+  deductTarget.memberId = row.memberId
+  deductTarget.name = row.name
+  deductTarget.balance = row.balance
+  deductForm.amount = null
+  deductForm.paymentMethod = 5
+  deductForm.remark = ''
+  deductFormRef.value?.resetFields()
+  deductVisible.value = true
+}
+
+async function handleDeduct() {
+  const valid = await deductFormRef.value.validate().catch(() => false)
+  if (!valid) return
+  if (Number(deductForm.amount) > Number(deductTarget.balance)) {
+    ElMessage.warning('扣费金额不能超过当前余额')
+    return
+  }
+  deducting.value = true
+  try {
+    await deductMember(deductTarget.memberId, {
+      amount: deductForm.amount,
+      paymentMethod: deductForm.paymentMethod,
+      remark: deductForm.remark,
+    })
+    ElMessage.success('扣费成功')
+    deductVisible.value = false
+    fetchList()
+  } catch { /* handled */ } finally {
+    deducting.value = false
   }
 }
 

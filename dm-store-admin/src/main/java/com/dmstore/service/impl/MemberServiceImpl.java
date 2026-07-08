@@ -3,6 +3,7 @@ package com.dmstore.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.dmstore.dto.request.MemberCreateRequest;
+import com.dmstore.dto.request.MemberDeductRequest;
 import com.dmstore.dto.request.MemberQueryRequest;
 import com.dmstore.dto.request.MemberRechargeRequest;
 import com.dmstore.dto.response.MemberDetailResponse;
@@ -191,6 +192,49 @@ public class MemberServiceImpl implements MemberService {
 
         member.setBalance(balanceAfter);
         member.setTotalRecharge(member.getTotalRecharge() + amountCents);
+        member.setUpdatedAt(LocalDateTime.now());
+        memberMapper.updateById(member);
+
+        autoUpdateLevel(member);
+    }
+
+    @Override
+    @Transactional
+    public void deduct(MemberDeductRequest request) {
+        Member member = memberMapper.selectById(request.getMemberId());
+        if (member == null) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+        if (Objects.equals(member.getStatus(), MemberStatusEnum.FROZEN.getCode())) {
+            throw new BusinessException(ErrorCode.MEMBER_FROZEN);
+        }
+        int amountCents = MoneyUtil.yuanToCents(request.getAmount());
+        int balanceBefore = member.getBalance() != null ? member.getBalance() : 0;
+        if (balanceBefore < amountCents) {
+            throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE);
+        }
+        int balanceAfter = balanceBefore - amountCents;
+        // 默认支付方式为余额(5)
+        int paymentMethod = request.getPaymentMethod() != null ? request.getPaymentMethod() : 5;
+        Long operatorId = securityUtil.getCurrentUserId();
+
+        TransactionRecord record = new TransactionRecord();
+        record.setRecordId(snowflakeIdUtil.nextId());
+        record.setMemberId(member.getMemberId());
+        record.setStoreId(member.getStoreId());
+        record.setTransType(TransactionTypeEnum.CONSUME.getCode());
+        record.setAmount(amountCents);
+        record.setBalanceBefore(balanceBefore);
+        record.setBalanceAfter(balanceAfter);
+        record.setPaymentMethod(paymentMethod);
+        record.setRemark(request.getRemark());
+        record.setOperatorId(operatorId);
+        record.setCreatedAt(LocalDateTime.now());
+        record.setUpdatedAt(LocalDateTime.now());
+        transactionRecordMapper.insert(record);
+
+        member.setBalance(balanceAfter);
+        member.setTotalSpent((member.getTotalSpent() != null ? member.getTotalSpent() : 0) + amountCents);
         member.setUpdatedAt(LocalDateTime.now());
         memberMapper.updateById(member);
 
