@@ -227,6 +227,14 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (request.getCameoDmIds() != null) {
             dmIds.addAll(request.getCameoDmIds());
         }
+        // 同时从角色分配中收集 DM ID，确保所有 DM 都经过存在性与请假校验
+        if (request.getCharacterAssignments() != null) {
+            for (CharacterAssignmentItem item : request.getCharacterAssignments()) {
+                if (item.getDmId() != null) {
+                    dmIds.add(item.getDmId());
+                }
+            }
+        }
         dmIds.remove(null);
         if (dmIds.isEmpty()) {
             return;
@@ -254,7 +262,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             DmStaff onLeave = dmMap.get(lv.getDmId());
             String name = onLeave != null ? onLeave.getName() : "DM" + lv.getDmId();
             throw new BusinessException(ErrorCode.DM_ON_LEAVE.getCode(),
-                    name + "在" + scheduleDate + "已请假，不可排班");
+                    name + " 在 " + scheduleDate + " 已请假，不可排班");
         }
 
         // 3. 主角技能匹配 + 收集主角DM
@@ -276,7 +284,13 @@ public class ScheduleServiceImpl implements ScheduleService {
                 if (sc == null || sc.getRoleType() == null || sc.getRoleType() != 1) {
                     continue;
                 }
-                majorDmIds.add(a.getDmId());
+                // 同一 DM 不可在同一排班中担任多个主角角色
+                if (!majorDmIds.add(a.getDmId())) {
+                    DmStaff d = dmMap.get(a.getDmId());
+                    String name = d != null ? d.getName() : "DM" + a.getDmId();
+                    throw new BusinessException(ErrorCode.MAJOR_ROLE_CONFLICT.getCode(),
+                            name + " 不可在同一排班中担任多个主角角色");
+                }
 
                 // 技能匹配：若该角色已有任意DM技能记录，则当前DM必须具备该技能
                 LambdaQueryWrapper<DmSkill> anySkillWrapper = new LambdaQueryWrapper<DmSkill>()
@@ -292,7 +306,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                         DmStaff d = dmMap.get(a.getDmId());
                         String name = d != null ? d.getName() : "DM" + a.getDmId();
                         throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
-                                name + "不具备角色「" + sc.getName() + "」的技能，不能担任主角");
+                                name + " 不具备角色「" + sc.getName() + "」的技能，不能担任主角");
                     }
                 }
             }
@@ -308,8 +322,8 @@ public class ScheduleServiceImpl implements ScheduleService {
                 DmStaff d = dmMap.get(dmId);
                 String name = d != null ? d.getName() : "DM" + dmId;
                 throw new BusinessException(ErrorCode.MAJOR_ROLE_CONFLICT.getCode(),
-                        name + "在" + scheduleDate + " " + request.getStartTime()
-                                + "-" + request.getEndTime() + "已有主角排班，主角不可同时段兼任");
+                        name + " 在 " + scheduleDate + " " + request.getStartTime()
+                                + "-" + request.getEndTime() + " 已有主角排班，主角不可同时段兼任");
             }
         }
     }
