@@ -72,6 +72,25 @@
             </el-descriptions-item>
           </el-descriptions>
         </el-card>
+
+        <!-- Seat Lock History -->
+        <el-card shadow="never" style="margin-top: 16px">
+          <template #header>
+            <span>锁人次数修改记录</span>
+          </template>
+          <el-table :data="lockHistory" v-loading="lockHistoryLoading" stripe size="small" max-height="300">
+            <el-table-column prop="oldCount" label="修改前" width="90" />
+            <el-table-column prop="newCount" label="修改后" width="90" />
+            <el-table-column label="变化量" width="100">
+              <template #default="{ row }">
+                <span :style="{ color: row.delta > 0 ? '#67c23a' : '#f56c6c', fontWeight: 'bold' }">
+                  {{ row.delta > 0 ? '+' : '' }}{{ row.delta }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="createdAt" label="操作时间" min-width="160" />
+          </el-table>
+        </el-card>
       </el-tab-pane>
 
       <!-- Transactions Tab -->
@@ -132,7 +151,7 @@
 import { ref, reactive, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getMemberDetail, getMemberTransactions, getLevelConfigs, adjustSeatLock as adjustSeatLockApi } from '@/api/member'
+import { getMemberDetail, getMemberTransactions, getLevelConfigs, adjustSeatLock as adjustSeatLockApi, getSeatLockHistory } from '@/api/member'
 import { formatYuan } from '@/utils/money'
 import { MEMBER_LEVELS, MEMBER_STATUS, TRANSACTION_TYPES, PAYMENT_METHODS } from '@/utils/constants'
 
@@ -158,6 +177,8 @@ const member = reactive({
 const levelConfig = ref(null)
 const seatLockLoading = ref(false)
 const seatLockInput = ref(0)
+const lockHistory = ref([])
+const lockHistoryLoading = ref(false)
 
 // 同步 member.seatLockCount 到输入框
 watch(() => member.seatLockCount, (val) => {
@@ -173,6 +194,7 @@ async function saveSeatLock() {
     const after = await adjustSeatLockApi(memberId, delta)
     member.seatLockCount = after
     ElMessage.success(`锁人次数已更新（当前 ${after}）`)
+    fetchLockHistory()
   } catch (e) {
     ElMessage.error(e?.message || '操作失败')
     seatLockInput.value = member.seatLockCount ?? 0
@@ -188,6 +210,15 @@ async function fetchMember() {
     Object.assign(member, data)
   } catch { /* handled */ } finally {
     loading.value = false
+  }
+}
+
+async function fetchLockHistory() {
+  lockHistoryLoading.value = true
+  try {
+    lockHistory.value = await getSeatLockHistory(memberId)
+  } catch { /* handled */ } finally {
+    lockHistoryLoading.value = false
   }
 }
 
@@ -247,7 +278,7 @@ watch(activeTab, (tab) => {
 })
 
 onMounted(() => {
-  fetchMember().then(() => fetchLevelConfig())
+  fetchMember().then(() => { fetchLevelConfig(); fetchLockHistory() })
 })
 </script>
 
