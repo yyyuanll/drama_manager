@@ -99,15 +99,15 @@
           <el-table :data="transactionList" v-loading="txLoading" stripe style="width: 100%">
             <el-table-column label="类型" width="120">
               <template #default="{ row }">
-                <el-tag :type="txTypeTag(row.type)" size="small">
-                  {{ TRANSACTION_TYPES[row.type] || '未知' }}
+                <el-tag :type="txTypeTag(row.transType)" size="small">
+                  {{ TRANSACTION_TYPES[row.transType] || '未知' }}
                 </el-tag>
               </template>
             </el-table-column>
             <el-table-column label="金额" width="130">
               <template #default="{ row }">
-                <span :style="{ color: row.type === 1 || row.type === 3 || row.type === 4 ? '#67c23a' : '#f56c6c' }">
-                  {{ (row.type === 1 || row.type === 3 || row.type === 4 ? '+' : '-') + formatYuan(row.amount) }}
+                <span :style="{ color: row.transType === 1 || row.transType === 3 || row.transType === 4 ? '#67c23a' : '#f56c6c' }">
+                  {{ (row.transType === 1 || row.transType === 3 || row.transType === 4 ? '+' : '-') + formatYuan(row.amount) }}
                 </span>
               </template>
             </el-table-column>

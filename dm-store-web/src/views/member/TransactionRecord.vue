@@ -67,26 +67,26 @@
         <el-table-column prop="memberName" label="会员" min-width="100" />
         <el-table-column label="类型" width="120">
           <template #default="{ row }">
-            <el-tag :type="txTypeTag(row.type)" size="small">
-              {{ TRANSACTION_TYPES[row.type] || '未知' }}
+            <el-tag :type="txTypeTag(row.transType)" size="small">
+              {{ TRANSACTION_TYPES[row.transType] || '未知' }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="金额" width="130">
           <template #default="{ row }">
-            <span :style="{ color: row.type === 1 || row.type === 3 || row.type === 4 ? '#67c23a' : '#f56c6c' }">
-              {{ formatMoney(row.amount) }}
+            <span :style="{ color: row.transType === 1 || row.transType === 3 || row.transType === 4 ? '#67c23a' : '#f56c6c' }">
+              {{ (row.transType === 1 || row.transType === 3 || row.transType === 4 ? '+' : '-') + formatYuan(row.amount) }}
             </span>
           </template>
         </el-table-column>
         <el-table-column label="交易前余额" width="130">
           <template #default="{ row }">
-            {{ formatMoney(row.balanceBefore) }}
+            {{ formatYuan(row.balanceBefore) }}
           </template>
         </el-table-column>
         <el-table-column label="交易后余额" width="130">
           <template #default="{ row }">
-            {{ formatMoney(row.balanceAfter) }}
+            {{ formatYuan(row.balanceAfter) }}
           </template>
         </el-table-column>
         <el-table-column label="支付方式" width="100">
@@ -116,7 +116,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { getTransactions } from '@/api/member'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 import { TRANSACTION_TYPES, PAYMENT_METHODS } from '@/utils/constants'
 
 // --- Filter ---
