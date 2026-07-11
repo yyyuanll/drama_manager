@@ -25,15 +25,29 @@
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="账户余额">
-              <strong>{{ formatMoney(member.balance) }}</strong>
+              <strong>{{ formatYuan(member.balance) }}</strong>
             </el-descriptions-item>
-            <el-descriptions-item label="累计消费">{{ formatMoney(member.totalSpent) }}</el-descriptions-item>
+            <el-descriptions-item label="累计消费">{{ formatYuan(member.totalSpent) }}</el-descriptions-item>
             <el-descriptions-item label="锁人次数">
               <div class="seat-lock-control">
-                <el-button size="small" :icon="Minus" circle :disabled="seatLockLoading" @click="adjustSeatLock(-1)" />
-                <strong class="seat-lock-value">{{ member.seatLockCount ?? 0 }}</strong>
-                <el-button size="small" type="primary" :icon="Plus" circle :disabled="seatLockLoading" @click="adjustSeatLock(1)" />
-                <span class="seat-lock-tip">（指定场次+DM 的可用次数）</span>
+                <el-input-number
+                  v-model="seatLockInput"
+                  :min="0"
+                  :step="1"
+                  size="small"
+                  style="width: 140px"
+                  :disabled="seatLockLoading"
+                />
+                <el-button
+                  size="small"
+                  type="primary"
+                  :disabled="seatLockInput === member.seatLockCount"
+                  :loading="seatLockLoading"
+                  @click="saveSeatLock"
+                  style="margin-left: 8px"
+                >
+                  保存
+                </el-button>
               </div>
             </el-descriptions-item>
             <el-descriptions-item label="注册时间">{{ member.createdAt || '-' }}</el-descriptions-item>
@@ -54,7 +68,7 @@
               {{ formatDiscount(levelConfig.discountRate) }}
             </el-descriptions-item>
             <el-descriptions-item label="最低消费门槛">
-              {{ formatMoney(levelConfig.minSpent) }}
+              {{ formatYuan(levelConfig.minSpent) }}
             </el-descriptions-item>
           </el-descriptions>
         </el-card>
@@ -74,18 +88,18 @@
             <el-table-column label="金额" width="130">
               <template #default="{ row }">
                 <span :style="{ color: row.type === 1 || row.type === 3 || row.type === 4 ? '#67c23a' : '#f56c6c' }">
-                  {{ (row.type === 1 || row.type === 3 || row.type === 4 ? '+' : '-') + formatMoney(row.amount) }}
+                  {{ (row.type === 1 || row.type === 3 || row.type === 4 ? '+' : '-') + formatYuan(row.amount) }}
                 </span>
               </template>
             </el-table-column>
             <el-table-column label="交易前余额" width="130">
               <template #default="{ row }">
-                {{ formatMoney(row.balanceBefore) }}
+                {{ formatYuan(row.balanceBefore) }}
               </template>
             </el-table-column>
             <el-table-column label="交易后余额" width="130">
               <template #default="{ row }">
-                {{ formatMoney(row.balanceAfter) }}
+                {{ formatYuan(row.balanceAfter) }}
               </template>
             </el-table-column>
             <el-table-column label="支付方式" width="100">
@@ -118,9 +132,8 @@
 import { ref, reactive, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Plus, Minus } from '@element-plus/icons-vue'
 import { getMemberDetail, getMemberTransactions, getLevelConfigs, adjustSeatLock as adjustSeatLockApi } from '@/api/member'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 import { MEMBER_LEVELS, MEMBER_STATUS, TRANSACTION_TYPES, PAYMENT_METHODS } from '@/utils/constants'
 
 const route = useRoute()
@@ -144,15 +157,25 @@ const member = reactive({
 
 const levelConfig = ref(null)
 const seatLockLoading = ref(false)
+const seatLockInput = ref(0)
 
-async function adjustSeatLock(delta) {
+// 同步 member.seatLockCount 到输入框
+watch(() => member.seatLockCount, (val) => {
+  seatLockInput.value = val ?? 0
+})
+
+async function saveSeatLock() {
+  const newCount = seatLockInput.value
+  const delta = newCount - (member.seatLockCount ?? 0)
+  if (delta === 0) return
   seatLockLoading.value = true
   try {
     const after = await adjustSeatLockApi(memberId, delta)
     member.seatLockCount = after
-    ElMessage.success(delta > 0 ? `已增加锁人次数（当前 ${after}）` : `已减少锁人次数（当前 ${after}）`)
+    ElMessage.success(`锁人次数已更新（当前 ${after}）`)
   } catch (e) {
     ElMessage.error(e?.message || '操作失败')
+    seatLockInput.value = member.seatLockCount ?? 0
   } finally {
     seatLockLoading.value = false
   }

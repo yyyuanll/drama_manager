@@ -57,7 +57,7 @@
         </el-table-column>
         <el-table-column label="日基础薪资" width="120">
           <template #default="{ row }">
-            {{ formatMoney(row.dailyBasePay) }}
+            {{ formatYuan(row.dailyBasePay) }}
           </template>
         </el-table-column>
         <el-table-column label="入职日期" width="130">
@@ -155,7 +155,7 @@ import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import { getDmStaffs, createDmStaff, updateDmStaff, deleteDmStaff } from '@/api/schedule'
 import { DM_STATUS, EMPLOYMENT_TYPES } from '@/utils/constants'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 import Pagination from '@/components/Pagination.vue'
 
 const router = useRouter()
@@ -236,7 +236,7 @@ function handleEdit(row) {
     phone: row.phone || '',
     employmentType: row.employmentType,
     status: row.status,
-    dailyBasePay: row.dailyBasePay ? row.dailyBasePay / 100 : null,
+    dailyBasePay: row.dailyBasePay ? Number(row.dailyBasePay) : null,
   })
   showCreateDialog.value = true
 }

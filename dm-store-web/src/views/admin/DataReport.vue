@@ -180,7 +180,7 @@ async function fetchMonthlySummary() {
     const res = await getMonthlySummary({
       yearMonth: selectedMonth.value || undefined,
     })
-    monthlySummary.value = res.monthly || res.list || res || []
+    monthlySummary.value = res || {}
   } catch {
     // error handled in interceptor
   }

@@ -63,12 +63,12 @@
         </el-table-column>
         <el-table-column label="余额" width="120">
           <template #default="{ row }">
-            {{ formatMoney(row.balance) }}
+            {{ formatYuan(row.balance) }}
           </template>
         </el-table-column>
         <el-table-column label="累计消费" width="120">
           <template #default="{ row }">
-            {{ formatMoney(row.totalSpent) }}
+            {{ formatYuan(row.totalSpent) }}
           </template>
         </el-table-column>
         <el-table-column label="状态" width="80">
@@ -229,7 +229,7 @@ import {
   unfreezeMember,
   deductMember,
 } from '@/api/member'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 import { MEMBER_LEVELS, MEMBER_STATUS, PAYMENT_METHODS } from '@/utils/constants'
 
 const router = useRouter()

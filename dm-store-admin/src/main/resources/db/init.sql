@@ -231,6 +231,24 @@ CREATE TABLE `seat_lock_record` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='席次锁定记录表';
 
 -- ============================================================
+-- 9b. 锁人次数修改记录表
+-- ============================================================
+CREATE TABLE `seat_lock_history` (
+    `history_id`        BIGINT UNSIGNED     NOT NULL    COMMENT '记录ID',
+    `member_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '会员ID',
+    `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '所属门店ID',
+    `old_count`         INT                 NOT NULL    DEFAULT 0 COMMENT '修改前次数',
+    `new_count`         INT                 NOT NULL    DEFAULT 0 COMMENT '修改后次数',
+    `delta`             INT                 NOT NULL    COMMENT '变化量（正数增加/负数减少）',
+    `operator_id`       BIGINT UNSIGNED     NOT NULL    COMMENT '操作人用户ID',
+    `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`history_id`),
+    KEY `idx_member_id` (`member_id`),
+    KEY `idx_store_id` (`store_id`),
+    KEY `idx_created_at` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='锁人次数修改记录表';
+
+-- ============================================================
 -- 10. 剧本主表
 -- ============================================================
 CREATE TABLE `script` (

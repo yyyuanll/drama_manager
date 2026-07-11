@@ -81,7 +81,7 @@
         </el-table-column>
         <el-table-column label="领队费" width="120">
           <template #default="{ row }">
-            {{ formatMoney(row.leadPay) }}
+            {{ formatYuan(row.leadPay) }}
           </template>
         </el-table-column>
         <el-table-column label="状态" width="80">
@@ -136,7 +136,7 @@ import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import { getScripts, deleteScript, disableScript, enableScript } from '@/api/script'
 import { SCRIPT_TYPES, SCRIPT_STATUS } from '@/utils/constants'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 import Pagination from '@/components/Pagination.vue'
 
 const router = useRouter()

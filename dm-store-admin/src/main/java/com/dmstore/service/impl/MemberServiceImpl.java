@@ -13,6 +13,7 @@ import com.dmstore.dto.response.TransactionResponse;
 import com.dmstore.entity.Member;
 import com.dmstore.entity.MemberLevelConfig;
 import com.dmstore.entity.TransactionRecord;
+import com.dmstore.entity.SeatLockHistory;
 import com.dmstore.entity.SysUser;
 import com.dmstore.enums.MemberStatusEnum;
 import com.dmstore.enums.TransactionTypeEnum;
@@ -20,6 +21,7 @@ import com.dmstore.exception.BusinessException;
 import com.dmstore.exception.ErrorCode;
 import com.dmstore.mapper.MemberLevelConfigMapper;
 import com.dmstore.mapper.MemberMapper;
+import com.dmstore.mapper.SeatLockHistoryMapper;
 import com.dmstore.mapper.TransactionRecordMapper;
 import com.dmstore.mapper.SysUserMapper;
 import com.dmstore.service.MemberService;
@@ -50,6 +52,7 @@ public class MemberServiceImpl implements MemberService {
     private final MemberMapper memberMapper;
     private final MemberLevelConfigMapper memberLevelConfigMapper;
     private final TransactionRecordMapper transactionRecordMapper;
+    private final SeatLockHistoryMapper seatLockHistoryMapper;
     private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
@@ -381,6 +384,19 @@ public class MemberServiceImpl implements MemberService {
         member.setSeatLockCount(after);
         member.setUpdatedAt(LocalDateTime.now());
         memberMapper.updateById(member);
+
+        // 记录修改历史
+        SeatLockHistory history = new SeatLockHistory();
+        history.setHistoryId(snowflakeIdUtil.nextId());
+        history.setMemberId(memberId);
+        history.setStoreId(member.getStoreId());
+        history.setOldCount(current);
+        history.setNewCount(after);
+        history.setDelta(delta);
+        history.setOperatorId(securityUtil.getCurrentUserId());
+        history.setCreatedAt(LocalDateTime.now());
+        seatLockHistoryMapper.insert(history);
+
         return after;
     }
 

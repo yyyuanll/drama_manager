@@ -8,6 +8,8 @@ import com.dmstore.dto.response.ApiResult;
 import com.dmstore.dto.response.MemberDetailResponse;
 import com.dmstore.dto.response.MemberResponse;
 import com.dmstore.dto.response.PageResult;
+import com.dmstore.entity.SeatLockHistory;
+import com.dmstore.mapper.SeatLockHistoryMapper;
 import com.dmstore.dto.response.TransactionResponse;
 import com.dmstore.entity.MemberLevelConfig;
 import com.dmstore.service.MemberService;
@@ -24,6 +26,7 @@ import java.util.List;
 public class MemberController {
 
     private final MemberService memberService;
+    private final SeatLockHistoryMapper seatLockHistoryMapper;
 
     @PostMapping
     public ApiResult<MemberResponse> create(@Valid @RequestBody MemberCreateRequest request) {
@@ -83,6 +86,15 @@ public class MemberController {
     public ApiResult<Integer> adjustSeatLock(@PathVariable("id") Long memberId,
                                              @RequestParam("delta") Integer delta) {
         return ApiResult.success(memberService.adjustSeatLock(memberId, delta));
+    }
+
+    @GetMapping("/{id}/seat-lock/history")
+    public ApiResult<List<SeatLockHistory>> getSeatLockHistory(@PathVariable("id") Long memberId) {
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SeatLockHistory> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<>();
+        wrapper.eq(SeatLockHistory::getMemberId, memberId)
+                .orderByDesc(SeatLockHistory::getCreatedAt);
+        return ApiResult.success(seatLockHistoryMapper.selectList(wrapper));
     }
 
     @PostMapping("/{id}/unfreeze")

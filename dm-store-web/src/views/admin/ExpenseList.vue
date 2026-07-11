@@ -41,7 +41,7 @@
         </el-table-column>
         <el-table-column label="金额" width="130" align="right">
           <template #default="{ row }">
-            <strong>{{ formatMoney(row.amount) }}</strong>
+            <strong>{{ formatYuan(row.amount) }}</strong>
           </template>
         </el-table-column>
         <el-table-column prop="expenseDate" label="支出日期" width="130" />
@@ -114,7 +114,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getExpenses, createExpense, updateExpense, deleteExpense } from '@/api/admin'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 import { EXPENSE_TYPES } from '@/utils/constants'
 import Pagination from '@/components/Pagination.vue'
 
@@ -137,7 +137,7 @@ async function fetchList() {
       params.endDate = filterDateRange.value[1]
     }
     const res = await getExpenses(params)
-    list.value = res.list || []
+    list.value = res.records || []
     total.value = res.total || 0
   } catch {
     // error handled in interceptor
@@ -206,7 +206,7 @@ async function handleSubmit() {
   try {
     const data = {
       expenseType: form.value.type,
-      amount: Math.round(form.value.amount * 100),
+      amount: form.value.amount,
       expenseDate: form.value.expenseDate,
       description: form.value.description,
       payee: form.value.payee,
@@ -229,7 +229,7 @@ async function handleSubmit() {
 
 async function handleDelete(row) {
   try {
-    await ElMessageBox.confirm(`确认删除该支出记录？金额：${formatMoney(row.amount)}`, '删除确认', {
+    await ElMessageBox.confirm(`确认删除该支出记录？金额：${formatYuan(row.amount)}`, '删除确认', {
       type: 'warning',
     })
   } catch {

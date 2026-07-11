@@ -32,7 +32,7 @@
                 </el-tag>
               </el-descriptions-item>
               <el-descriptions-item label="日基础薪资">
-                {{ formatMoney(staff.dailyBasePay) }}
+                {{ formatYuan(staff.dailyBasePay) }}
               </el-descriptions-item>
               <el-descriptions-item label="入职日期">
                 {{ dayjs(staff.joinedAt).format('YYYY-MM-DD') }}
@@ -271,7 +271,7 @@ import { getDmStaffDetail, updateDmStaff, addDmSkill, removeDmSkill } from '@/ap
 import { getSchedules } from '@/api/schedule'
 import { getScripts, getScriptDetail } from '@/api/script'
 import { DM_STATUS, EMPLOYMENT_TYPES, SCHEDULE_STATUS, DM_SKILL_TYPES, CHARACTER_ROLE_TYPES, SCRIPT_TYPES } from '@/utils/constants'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 
 const route = useRoute()
 const formRef = ref(null)
@@ -350,7 +350,7 @@ function enterEdit() {
     phone: staff.value.phone || '',
     employmentType: staff.value.employmentType,
     status: staff.value.status,
-    dailyBasePay: staff.value.dailyBasePay != null ? staff.value.dailyBasePay / 100 : null,
+    dailyBasePay: staff.value.dailyBasePay != null ? Number(staff.value.dailyBasePay) : null,
     remark: staff.value.remark || '',
   })
   isEditing.value = true

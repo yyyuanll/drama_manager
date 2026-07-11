@@ -313,7 +313,7 @@ async function fetchOverrides() {
       page: overridePage.value,
       size: overrideSize.value,
     })
-    overrides.value = res.list || []
+    overrides.value = res.records || []
     overrideTotal.value = res.total || 0
   } catch {
     // error handled in interceptor

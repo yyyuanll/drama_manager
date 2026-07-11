@@ -154,7 +154,7 @@ async function fetchList() {
       params.yearMonth = filterMonth.value
     }
     const res = await getPayslips(params)
-    list.value = res.list || []
+    list.value = res.records || []
     total.value = res.total || 0
   } catch {
     // error handled in interceptor

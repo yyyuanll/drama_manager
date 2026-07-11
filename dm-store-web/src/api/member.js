@@ -32,6 +32,10 @@ export function adjustSeatLock(id, delta) {
   return request.post(`/members/${id}/seat-lock`, null, { params: { delta } })
 }
 
+export function getSeatLockHistory(id) {
+  return request.get(`/members/${id}/seat-lock/history`)
+}
+
 export function unfreezeMember(id) {
   return request.post(`/members/${id}/unfreeze`)
 }

@@ -18,7 +18,7 @@
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="当前余额">
-              <strong style="font-size: 18px">{{ formatMoney(member.balance) }}</strong>
+              <strong style="font-size: 18px">{{ formatYuan(member.balance) }}</strong>
             </el-descriptions-item>
           </el-descriptions>
         </el-card>
@@ -97,7 +97,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getMemberDetail, rechargeMember } from '@/api/member'
-import { formatMoney, yuanToCents } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 import { MEMBER_LEVELS, PAYMENT_METHODS } from '@/utils/constants'
 
 const route = useRoute()
@@ -165,7 +165,7 @@ async function handleSubmit() {
   submitting.value = true
   try {
     await rechargeMember(memberId, {
-      amount: yuanToCents(form.amount),
+      amount: form.amount,
       paymentMethod: form.paymentMethod,
       remark: form.remark,
     })
