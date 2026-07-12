@@ -11,3 +11,15 @@ logging:
   level:
     root: WARN
     com.dmstore: INFO
+environment:
+      SPRING_PROFILES_ACTIVE: prod
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DB: dm_store
+      MYSQL_USER: dmstore
+      MYSQL_PASSWORD: DmStoreDleid@2024
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD:
+      JWT_SECRET: 2lYDjtQ3pWFAAMvdYM8GBIttLpAcLu5NkqRyv6/uE/o=
+      JAVA_OPTS: "-Xms512m -Xmx1024m -XX:+UseG1GC"

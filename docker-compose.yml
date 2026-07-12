@@ -6,10 +6,10 @@ services:
     container_name: dm-store-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: DmStore@2024
+      MYSQL_ROOT_PASSWORD: DmStoreDleid@2024
       MYSQL_DATABASE: dm_store
       MYSQL_USER: dmstore
-      MYSQL_PASSWORD: DmStore@2024
+      MYSQL_PASSWORD: DmStoreDleid@2024
       TZ: Asia/Shanghai
     ports:
       - "3306:3306"
@@ -64,11 +64,11 @@ services:
       MYSQL_PORT: 3306
       MYSQL_DB: dm_store
       MYSQL_USER: dmstore
-      MYSQL_PASSWORD: DmStore@2024
+      MYSQL_PASSWORD: DmStoreDleid@2024
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD:
-      JWT_SECRET: ${JWT_SECRET:-dm-store-jwt-secret-prod-2024}
+      JWT_SECRET: 2lYDjtQ3pWFAAMvdYM8GBIttLpAcLu5NkqRyv6/uE/o=
       JAVA_OPTS: "-Xms512m -Xmx1024m -XX:+UseG1GC"
     ports:
       - "8080:8080"
