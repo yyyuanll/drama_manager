@@ -51,12 +51,11 @@ public class AdminServiceImpl implements AdminService {
     private final ScriptMapper scriptMapper;
     private final ExpenseMapper expenseMapper;
     private final PayslipMapper payslipMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
 
     @Override
     public StoreStatsResponse getStoreStats() {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         StoreStatsResponse resp = new StoreStatsResponse();
 
         Long totalMembers = memberMapper.selectCount(new LambdaQueryWrapper<Member>()
@@ -103,7 +102,7 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public MonthlySummaryResponse getMonthlySummary(String yearMonth) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         YearMonth ym = YearMonth.parse(yearMonth);
         LocalDate start = ym.atDay(1);
         LocalDate end = ym.atEndOfMonth();
@@ -159,7 +158,7 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public StoreResponse getStoreInfo() {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         Store store = storeMapper.selectById(storeId);
         if (store == null) {
             throw new BusinessException(ErrorCode.STORE_NOT_FOUND);
@@ -169,7 +168,7 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public void updateStoreInfo(StoreUpdateRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         Store store = storeMapper.selectById(storeId);
         if (store == null) {
             throw new BusinessException(ErrorCode.STORE_NOT_FOUND);
@@ -190,17 +189,6 @@ public class AdminServiceImpl implements AdminService {
         storeMapper.updateById(store);
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user != null && user.getStoreId() != null) {
-            return user.getStoreId();
-        }
-        return 1L;
-    }
 
     private Long getMonthlyRevenue(Long storeId, LocalDateTime start, LocalDateTime end) {
         List<TransactionRecord> records = transactionRecordMapper.selectList(

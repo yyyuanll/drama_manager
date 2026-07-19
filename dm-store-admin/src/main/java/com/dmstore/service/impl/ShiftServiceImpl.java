@@ -41,7 +41,6 @@ public class ShiftServiceImpl implements ShiftService {
 
     private final ShiftMapper shiftMapper;
     private final DmStaffMapper dmStaffMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
 
@@ -57,7 +56,7 @@ public class ShiftServiceImpl implements ShiftService {
         Shift shift = new Shift();
         shift.setShiftId(snowflakeIdUtil.nextId());
         shift.setDmId(request.getDmId());
-        shift.setStoreId(getCurrentStoreId());
+        shift.setStoreId(securityUtil.getCurrentStoreId());
         shift.setShiftDate(request.getShiftDate());
         shift.setShiftType(request.getShiftType());
         shift.setStartTime(request.getStartTime());
@@ -228,12 +227,4 @@ public class ShiftServiceImpl implements ShiftService {
         return rsp;
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            return null;
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        return user != null ? user.getStoreId() : null;
-    }
 }

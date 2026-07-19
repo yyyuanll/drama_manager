@@ -22,12 +22,11 @@ import java.time.LocalDateTime;
 public class NightShiftConfigServiceImpl implements NightShiftConfigService {
 
     private final NightShiftConfigMapper nightShiftConfigMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
 
     @Override
     public NightShiftConfigResponse getByStoreId() {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         NightShiftConfig config = nightShiftConfigMapper.selectOne(
                 new LambdaQueryWrapper<NightShiftConfig>()
                         .eq(NightShiftConfig::getStoreId, storeId));
@@ -39,7 +38,7 @@ public class NightShiftConfigServiceImpl implements NightShiftConfigService {
 
     @Override
     public NightShiftConfigResponse saveOrUpdate(NightShiftConfigRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         NightShiftConfig existing = nightShiftConfigMapper.selectOne(
                 new LambdaQueryWrapper<NightShiftConfig>()
                         .eq(NightShiftConfig::getStoreId, storeId));
@@ -74,17 +73,6 @@ public class NightShiftConfigServiceImpl implements NightShiftConfigService {
         return toResponse(config);
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return user.getStoreId();
-    }
 
     private NightShiftConfigResponse toResponse(NightShiftConfig config) {
         NightShiftConfigResponse response = new NightShiftConfigResponse();

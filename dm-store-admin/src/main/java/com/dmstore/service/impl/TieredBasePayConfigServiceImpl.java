@@ -27,12 +27,11 @@ import java.util.stream.Collectors;
 public class TieredBasePayConfigServiceImpl implements TieredBasePayConfigService {
 
     private final TieredBasePayConfigMapper tieredBasePayConfigMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
 
     @Override
     public List<TieredBasePayConfigResponse> list() {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         return listByStore(storeId).stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
@@ -41,7 +40,7 @@ public class TieredBasePayConfigServiceImpl implements TieredBasePayConfigServic
     @Override
     @Transactional
     public List<TieredBasePayConfigResponse> saveAll(TieredBasePayConfigRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
 
         // 按 minSessions 升序排序后保存
         List<TieredBasePayConfigRequest.TierItem> sorted = request.getTiers().stream()
@@ -90,17 +89,6 @@ public class TieredBasePayConfigServiceImpl implements TieredBasePayConfigServic
                 .orderByAsc(TieredBasePayConfig::getMinSessions));
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return user.getStoreId();
-    }
 
     private TieredBasePayConfigResponse toResponse(TieredBasePayConfig config) {
         TieredBasePayConfigResponse r = new TieredBasePayConfigResponse();

@@ -32,7 +32,6 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
 
     private final LeaveRecordMapper leaveRecordMapper;
     private final DmStaffMapper dmStaffMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
 
@@ -48,7 +47,7 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
         LeaveRecord record = new LeaveRecord();
         record.setLeaveId(snowflakeIdUtil.nextId());
         record.setDmId(request.getDmId());
-        record.setStoreId(getCurrentStoreId());
+        record.setStoreId(securityUtil.getCurrentStoreId());
         record.setLeaveType(request.getLeaveType());
         record.setStartDate(request.getStartDate());
         record.setEndDate(request.getEndDate());
@@ -143,12 +142,4 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
         return record;
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            return null;
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        return user != null ? user.getStoreId() : null;
-    }
 }

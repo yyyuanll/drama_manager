@@ -24,12 +24,11 @@ import java.util.List;
 public class NightShiftOverrideServiceImpl implements NightShiftOverrideService {
 
     private final NightShiftOverrideMapper nightShiftOverrideMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
 
     @Override
     public List<NightShiftOverride> listByStoreIdAndMonth(String yearMonth) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         YearMonth ym = YearMonth.parse(yearMonth);
         LocalDate startDate = ym.atDay(1);
         LocalDate endDate = ym.atEndOfMonth();
@@ -45,7 +44,7 @@ public class NightShiftOverrideServiceImpl implements NightShiftOverrideService 
 
     @Override
     public NightShiftOverride create(NightShiftOverrideRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         Long userId = securityUtil.getCurrentUserId();
 
         NightShiftOverride override = new NightShiftOverride();
@@ -66,7 +65,7 @@ public class NightShiftOverrideServiceImpl implements NightShiftOverrideService 
 
     @Override
     public NightShiftOverride update(Long overrideId, NightShiftOverrideRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         NightShiftOverride override = nightShiftOverrideMapper.selectById(overrideId);
         if (override == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -89,7 +88,7 @@ public class NightShiftOverrideServiceImpl implements NightShiftOverrideService 
 
     @Override
     public void delete(Long overrideId) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         NightShiftOverride override = nightShiftOverrideMapper.selectById(overrideId);
         if (override == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
@@ -100,15 +99,4 @@ public class NightShiftOverrideServiceImpl implements NightShiftOverrideService 
         nightShiftOverrideMapper.deleteById(overrideId);
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return user.getStoreId();
-    }
 }

@@ -41,7 +41,7 @@ public class ExpenseServiceImpl implements ExpenseService {
     public PageResult<ExpenseResponse> list(Integer expenseType,
                                             LocalDate startDate, LocalDate endDate,
                                             Integer page, Integer size) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         LambdaQueryWrapper<Expense> wrapper = new LambdaQueryWrapper<Expense>()
                 .eq(Expense::getStoreId, storeId);
         if (expenseType != null) {
@@ -99,7 +99,7 @@ public class ExpenseServiceImpl implements ExpenseService {
     @Override
     @Transactional
     public ExpenseResponse create(ExpenseCreateRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         Expense expense = new Expense();
         expense.setExpenseId(snowflakeIdUtil.nextId());
         expense.setStoreId(storeId);
@@ -159,17 +159,6 @@ public class ExpenseServiceImpl implements ExpenseService {
         expenseMapper.deleteById(id);
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return user.getStoreId();
-    }
 
     private ExpenseResponse toResponse(Expense e, String createdByName) {
         ExpenseResponse r = new ExpenseResponse();

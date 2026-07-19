@@ -38,7 +38,6 @@ public class DmStaffServiceImpl implements DmStaffService {
     private final DmStaffMapper dmStaffMapper;
     private final DmSkillMapper dmSkillMapper;
     private final ScriptMapper scriptMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
 
@@ -47,7 +46,7 @@ public class DmStaffServiceImpl implements DmStaffService {
     public DmStaff create(DmStaffCreateRequest request) {
         DmStaff staff = new DmStaff();
         staff.setDmId(snowflakeIdUtil.nextId());
-        staff.setStoreId(getCurrentStoreId());
+        staff.setStoreId(securityUtil.getCurrentStoreId());
         staff.setName(request.getName());
         staff.setPhone(request.getPhone());
         staff.setEmploymentType(request.getEmploymentType());
@@ -256,14 +255,6 @@ public class DmStaffServiceImpl implements DmStaffService {
         return detail;
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            return null;
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        return user != null ? user.getStoreId() : null;
-    }
 
     private static int toCents(java.math.BigDecimal yuan) {
         return yuan != null ? MoneyUtil.yuanToCents(yuan) : 0;

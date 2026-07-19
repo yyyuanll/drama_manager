@@ -67,7 +67,7 @@ public class MemberServiceImpl implements MemberService {
         }
         Member member = new Member();
         member.setMemberId(snowflakeIdUtil.nextId());
-        member.setStoreId(getCurrentStoreId());
+        member.setStoreId(securityUtil.getCurrentStoreId());
         member.setName(request.getName());
         member.setPhone(request.getPhone());
         member.setLevel(1);
@@ -400,17 +400,6 @@ public class MemberServiceImpl implements MemberService {
         return after;
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return user.getStoreId();
-    }
 
     private void autoUpdateLevel(Member member) {
         List<MemberLevelConfig> configs = memberLevelConfigMapper.selectList(

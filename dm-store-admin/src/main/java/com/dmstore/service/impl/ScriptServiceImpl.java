@@ -38,13 +38,12 @@ public class ScriptServiceImpl implements ScriptService {
 
     private final ScriptMapper scriptMapper;
     private final ScriptCharacterMapper scriptCharacterMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil = new SnowflakeIdUtil();
 
     @Override
     public ScriptDetailResponse create(ScriptCreateRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         Script script = new Script();
         script.setStoreId(storeId);
         fillScriptFromRequest(script, request);
@@ -78,7 +77,7 @@ public class ScriptServiceImpl implements ScriptService {
 
     @Override
     public PageResult<ScriptResponse> list(ScriptQueryRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         LambdaQueryWrapper<Script> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Script::getStoreId, storeId);
 
@@ -132,7 +131,7 @@ public class ScriptServiceImpl implements ScriptService {
     }
 
     private Script getScriptByIdAndStore(Long scriptId) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         Script script = scriptMapper.selectById(scriptId);
         if (script == null) {
             throw new BusinessException(ErrorCode.SCRIPT_NOT_FOUND);
@@ -171,17 +170,6 @@ public class ScriptServiceImpl implements ScriptService {
         script.setDescription(request.getDescription());
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return user.getStoreId();
-    }
 
     private ScriptResponse toResponse(Script script) {
         ScriptResponse response = new ScriptResponse();

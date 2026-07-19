@@ -39,14 +39,13 @@ public class ScheduleServiceImpl implements ScheduleService {
     private final DmSkillMapper dmSkillMapper;
     private final NightShiftConfigMapper nightShiftConfigMapper;
     private final NightShiftOverrideMapper nightShiftOverrideMapper;
-    private final SysUserMapper sysUserMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
 
     @Override
     @Transactional
     public ScheduleResponse create(ScheduleCreateRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
 
         // 如果提供了角色分配，推导遗留的DM字段
         if (request.getCharacterAssignments() != null && !request.getCharacterAssignments().isEmpty()) {
@@ -501,14 +500,6 @@ public class ScheduleServiceImpl implements ScheduleService {
                 .collect(Collectors.toList());
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            return null;
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        return user != null ? user.getStoreId() : null;
-    }
 
     private static ScheduleStatusEnum getByCode(ScheduleStatusEnum[] values, Integer code) {
         if (code == null) return null;

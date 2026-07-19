@@ -70,7 +70,6 @@ public class PayrollServiceImpl implements PayrollService {
     private final DmStaffMapper dmStaffMapper;
     private final ScheduleMapper scheduleMapper;
     private final ScriptMapper scriptMapper;
-    private final SysUserMapper sysUserMapper;
     private final TieredBasePayConfigService tieredBasePayConfigService;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
@@ -78,7 +77,7 @@ public class PayrollServiceImpl implements PayrollService {
     @Override
     @Transactional
     public List<PayslipResponse> generate(PayrollGenerateRequest request) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         String yearMonth = request.getYearMonth();
         YearMonth ym = YearMonth.parse(yearMonth);
         LocalDate startDate = ym.atDay(1);
@@ -262,7 +261,7 @@ public class PayrollServiceImpl implements PayrollService {
 
     @Override
     public PageResult<PayslipResponse> list(String yearMonth, Integer page, Integer size) {
-        Long storeId = getCurrentStoreId();
+        Long storeId = securityUtil.getCurrentStoreId();
         LambdaQueryWrapper<Payslip> wrapper = new LambdaQueryWrapper<Payslip>()
                 .eq(Payslip::getStoreId, storeId)
                 .eq(StringUtils.hasText(yearMonth), Payslip::getYearMonth, yearMonth)
@@ -395,17 +394,6 @@ public class PayrollServiceImpl implements PayrollService {
         payslipAdjustmentMapper.deleteById(adjustmentId);
     }
 
-    private Long getCurrentStoreId() {
-        Long userId = securityUtil.getCurrentUserId();
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
-        return user.getStoreId();
-    }
 
     private boolean isInCommaList(String commaSeparatedIds, Long dmId) {
         if (commaSeparatedIds == null || commaSeparatedIds.isBlank()) {
