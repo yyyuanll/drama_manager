@@ -196,10 +196,10 @@ public class AdminServiceImpl implements AdminService {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
         SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || user.getStoreId() == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        if (user != null && user.getStoreId() != null) {
+            return user.getStoreId();
         }
-        return user.getStoreId();
+        return 1L;
     }
 
     private Long getMonthlyRevenue(Long storeId, LocalDateTime start, LocalDateTime end) {
