@@ -35,6 +35,9 @@ public enum ErrorCode {
     // Script
     SCRIPT_NOT_FOUND(3001, "剧本不存在"),
     NIGHT_SHIFT_CONFIG_NOT_FOUND(3002, "修仙配置不存在"),
+    ROLE_PRICE_REQUIRED(3003, "角色工资未配置"),
+    NIGHT_RULE_INVALID(3004, "修仙规则无效"),
+    NIGHT_RULE_NOT_CONFIGURED(3005, "请先配置本剧本的三档修仙规则"),
 
     // Schedule
     DM_NOT_FOUND(4001, "DM不存在"),
@@ -44,12 +47,18 @@ public enum ErrorCode {
     SCHEDULE_CONFLICT(4005, "排班时间冲突"),
     LEAVE_NOT_FOUND(4006, "请假记录不存在"),
     CHARACTER_ASSIGNMENT_REQUIRED(4007, "主角角色必须全部分配DM"),
+    INVALID_ASSIGNMENT(4008, "排班角色分配无效"),
     MAJOR_ROLE_CONFLICT(4009, "DM在该时段已有主角排班"),
+    STALE_VERSION(4010, "数据版本已过期，请刷新后重试"),
+    ROOM_CONFLICT(4011, "房间在该时段已被占用"),
+    DM_SKILL_INVALID(4012, "角色技能配置无效"),
 
     // Payroll
     PAYSLIP_NOT_FOUND(5001, "工资单不存在"),
     PAYSLIP_ALREADY_CONFIRMED(5002, "工资单已确认，无法修改"),
     PAYSLIP_ALREADY_PAID(5003, "工资单已发放"),
+    PAYROLL_LOCKED(5004, "受影响工资单已确认或已发放，请走差额调整"),
+    PAYROLL_INCOMPLETE(5005, "工资数据不完整"),
 
     // Admin
     STORE_NOT_FOUND(6001, "门店不存在"),

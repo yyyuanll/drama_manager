@@ -19,6 +19,8 @@ public class ScriptCharacter {
     private Integer roleType;
     private Integer sortOrder;
     private String attrs;
+    private Integer rolePayCents;
+    private Boolean nightEligible;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     @TableLogic

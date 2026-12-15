@@ -1,11 +1,11 @@
 package com.dmstore.service;
 
-import com.dmstore.dto.request.NightShiftConfigRequest;
+import com.dmstore.dto.request.NightShiftConfigSaveRequest;
 import com.dmstore.dto.response.NightShiftConfigResponse;
 
 public interface NightShiftConfigService {
 
-    NightShiftConfigResponse getByStoreId();
+    NightShiftConfigResponse getByScript(Long scriptId);
 
-    NightShiftConfigResponse saveOrUpdate(NightShiftConfigRequest request);
+    NightShiftConfigResponse save(Long scriptId, NightShiftConfigSaveRequest request);
 }

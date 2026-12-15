@@ -46,6 +46,12 @@ public class TieredBasePayConfigServiceImpl implements TieredBasePayConfigServic
         List<TieredBasePayConfigRequest.TierItem> sorted = request.getTiers().stream()
                 .sorted(Comparator.comparingInt(TieredBasePayConfigRequest.TierItem::getMinSessions))
                 .collect(Collectors.toList());
+        for (int i = 1; i < sorted.size(); i++) {
+            if (java.util.Objects.equals(sorted.get(i).getMinSessions(), sorted.get(i - 1).getMinSessions())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(),
+                        "阶梯底薪的出场门槛不能重复：" + sorted.get(i).getMinSessions());
+            }
+        }
 
         // 软删除旧档位
         LambdaQueryWrapper<TieredBasePayConfig> delWrapper = new LambdaQueryWrapper<TieredBasePayConfig>()

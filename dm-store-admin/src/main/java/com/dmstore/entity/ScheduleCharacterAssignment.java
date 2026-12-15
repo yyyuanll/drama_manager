@@ -13,9 +13,15 @@ import java.time.LocalDateTime;
 public class ScheduleCharacterAssignment {
     @TableId(type = IdType.ASSIGN_ID)
     private Long assignmentId;
+    private Long storeId;
     private Long scheduleId;
+    private Long scriptId;
     private Long characterId;
     private Long dmId;
+    private String characterNameSnapshot;
+    private Integer roleTypeSnapshot;
+    private Integer payCentsSnapshot;
+    private Boolean nightEligibleSnapshot;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     @TableLogic

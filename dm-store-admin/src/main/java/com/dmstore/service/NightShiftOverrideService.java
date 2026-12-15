@@ -1,19 +1,16 @@
 package com.dmstore.service;
 
 import com.dmstore.dto.request.NightShiftOverrideRequest;
-import com.dmstore.dto.request.PageQueryRequest;
-import com.dmstore.dto.response.PageResult;
-import com.dmstore.entity.NightShiftOverride;
-
-import java.util.List;
+import com.dmstore.dto.response.NightShiftOverrideListResponse;
+import com.dmstore.dto.response.NightShiftOverrideResponse;
 
 public interface NightShiftOverrideService {
 
-    List<NightShiftOverride> listByStoreIdAndMonth(String yearMonth);
+    NightShiftOverrideListResponse listByScriptAndMonth(Long scriptId, String yearMonth);
 
-    NightShiftOverride create(NightShiftOverrideRequest request);
+    NightShiftOverrideResponse create(Long scriptId, NightShiftOverrideRequest request);
 
-    NightShiftOverride update(Long overrideId, NightShiftOverrideRequest request);
+    NightShiftOverrideResponse update(Long scriptId, Long overrideId, NightShiftOverrideRequest request);
 
-    void delete(Long overrideId);
+    Integer delete(Long scriptId, Long overrideId, Integer rowVersion);
 }

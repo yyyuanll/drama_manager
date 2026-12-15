@@ -1,5 +1,8 @@
 package com.dmstore.dto.request;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -33,21 +36,8 @@ public class ScriptCreateRequest {
     @NotNull(message = "最大玩家人数不能为空")
     private Integer playerMax;
 
-    @Min(value = 0, message = "主持人人数不能为负数")
-    private Integer leadCount;
-
-    @Min(value = 0, message = "辅助人数不能为负数")
-    private Integer supportCount;
-
-    @Min(value = 0, message = "客串人数不能为负数")
-    private Integer cameoCount;
-
-    private BigDecimal leadPay;
-
-    private BigDecimal supportPay;
-
-    private BigDecimal cameoPay;
-
+    @DecimalMin(value = "0.00", message = "采购成本不能为负数")
+    @Digits(integer = 8, fraction = 2, message = "采购成本最多两位小数")
     private BigDecimal purchaseCost;
 
     private Boolean isExclusive;
@@ -60,6 +50,13 @@ public class ScriptCreateRequest {
 
     private String description;
 
-    /** 角色列表（可选，提供后 leadCount/supportCount/cameoCount 将由此推导） */
-    private List<CharacterItem> characters;
+    /** 更新时携带的剧本版本号 */
+    private Integer rowVersion;
+
+    /** 角色列表：新建必填非空；更新省略=不改角色，显式空数组拒绝 */
+    private List<@Valid CharacterItem> characters;
+
+    /** 修仙规则：新建必填；更新省略=不改 */
+    @Valid
+    private NightShiftConfigRequest nightConfig;
 }

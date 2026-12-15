@@ -24,9 +24,6 @@ public class Script {
     private Integer leadCount;
     private Integer supportCount;
     private Integer cameoCount;
-    private Integer leadPay;
-    private Integer supportPay;
-    private Integer cameoPay;
     private Integer purchaseCost;
     private Boolean isExclusive;
     private String coverUrl;
@@ -34,6 +31,7 @@ public class Script {
     private String author;
     private String description;
     private Integer status;
+    private Integer rowVersion;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     @TableLogic

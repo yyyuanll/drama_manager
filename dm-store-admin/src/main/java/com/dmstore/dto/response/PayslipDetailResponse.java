@@ -17,17 +17,18 @@ public class PayslipDetailResponse {
     private Long storeId;
     private String yearMonth;
     private Integer workDays;
+    private Integer sessionCount;
     private Integer nightShiftCount;
     private String totalBasePay;
-    private String totalLeadPay;
-    private String totalSupportPay;
-    private String totalCameoPay;
+    private String totalRolePay;
     private String totalNightExtra;
     private String totalSeniorityBonus;
     private String totalAdjustment;
     private String totalAmount;
     private Integer status;
     private String statusText;
+    private Integer rowVersion;
+    private LocalDateTime calculatedAt;
     private Long confirmedBy;
     private LocalDateTime confirmedAt;
     private LocalDateTime paidAt;
@@ -44,18 +45,26 @@ public class PayslipDetailResponse {
         private Integer detailType;
         private String amount;
         private String description;
-        /** 关联排班的剧本名 */
-        private String scriptName;
-        /** 角色类型 1主角 2配角 3客串（由 detailType 反推；base/seniority 无） */
+        private Long assignmentId;
+        private Long scriptId;
+        private Long characterId;
+        private String characterName;
         private Integer roleType;
         private String roleTypeName;
-        private Integer isNightShift;
-        /** 修仙时长（小时，保留1位）；非修仙场为 null */
-        private String nightShiftHours;
-        private LocalDate scheduleDate;
+        private String scriptName;
+        private String scheduleDate;
+        private LocalDate date;
         private LocalTime startTime;
         private LocalTime endTime;
+        private LocalDateTime startsAt;
+        private LocalDateTime endsAt;
+        private LocalDateTime actualEndAt;
         private String roomName;
+        private Integer isNightShift;
+        private String nightShiftHours;
+        private Integer nightTier;
+        private String nightPoolAmount;
+        private Integer recipientCount;
     }
 
     @Data

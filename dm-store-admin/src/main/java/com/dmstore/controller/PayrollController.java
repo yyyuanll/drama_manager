@@ -52,7 +52,7 @@ public class PayrollController {
 
     @PutMapping("/confirm")
     public ApiResult<Void> confirm(@RequestBody @Valid PayrollConfirmRequest request) {
-        payrollService.confirm(request.getPayslipIds());
+        payrollService.confirm(request.getPayslipIds(), request.getVersions());
         return ApiResult.success();
     }
 

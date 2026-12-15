@@ -5,31 +5,36 @@
       <template #header>
         <div class="card-header">
           <span>工资汇总</span>
-          <el-tag v-if="detail.status" :type="statusTagType(detail.status)">
-            {{ statusLabel(detail.status) }}
-          </el-tag>
+          <div>
+            <el-tag v-if="detail.status" :type="statusTagType(detail.status)" style="margin-right: 8px">
+              {{ statusLabel(detail.status) }}
+            </el-tag>
+            <el-tag v-if="detail.rowVersion != null" type="info" size="small">v{{ detail.rowVersion }}</el-tag>
+          </div>
         </div>
       </template>
       <el-descriptions :column="4" border>
         <el-descriptions-item label="DM姓名">{{ detail.dmName }}</el-descriptions-item>
         <el-descriptions-item label="月份">{{ detail.yearMonth }}</el-descriptions-item>
         <el-descriptions-item label="出勤天数">{{ detail.workDays }}</el-descriptions-item>
-        <el-descriptions-item label="修仙次数">{{ detail.nightShiftCount }}</el-descriptions-item>
+        <el-descriptions-item label="出场场次">{{ detail.sessionCount }}</el-descriptions-item>
         <el-descriptions-item label="阶梯底薪">
-          <strong>{{ yuan(detail.totalBasePay) }}</strong>
+          <strong>{{ formatYuan(detail.totalBasePay) }}</strong>
         </el-descriptions-item>
-        <el-descriptions-item label="主带费">{{ yuan(detail.totalLeadPay) }}</el-descriptions-item>
-        <el-descriptions-item label="协助费">{{ yuan(detail.totalSupportPay) }}</el-descriptions-item>
-        <el-descriptions-item label="客串费">{{ yuan(detail.totalCameoPay) }}</el-descriptions-item>
-        <el-descriptions-item label="修仙补贴">{{ yuan(detail.totalNightExtra) }}</el-descriptions-item>
-        <el-descriptions-item label="工龄奖">{{ yuan(detail.totalSeniorityBonus) }}</el-descriptions-item>
+        <el-descriptions-item label="角色工资">{{ formatYuan(detail.totalRolePay) }}</el-descriptions-item>
+        <el-descriptions-item label="修仙补贴">{{ formatYuan(detail.totalNightExtra) }}</el-descriptions-item>
+        <el-descriptions-item label="修仙补贴场次">{{ detail.nightShiftCount }}</el-descriptions-item>
+        <el-descriptions-item label="工龄奖">{{ formatYuan(detail.totalSeniorityBonus) }}</el-descriptions-item>
         <el-descriptions-item label="人工调整">
           <span :class="{ negative: Number(detail.totalAdjustment) < 0 }">
-            {{ yuan(detail.totalAdjustment) }}
+            {{ formatYuan(detail.totalAdjustment) }}
           </span>
         </el-descriptions-item>
+        <el-descriptions-item label="计算截止">
+          {{ fmtDateTime(detail.calculatedAt) }}
+        </el-descriptions-item>
         <el-descriptions-item label="应发合计">
-          <strong class="total-amount">{{ yuan(detail.totalAmount) }}</strong>
+          <strong class="total-amount">{{ formatYuan(detail.totalAmount) }}</strong>
         </el-descriptions-item>
       </el-descriptions>
     </el-card>
@@ -37,38 +42,46 @@
     <!-- Detail Items Table -->
     <el-card class="detail-card">
       <template #header>
-        <span>当月排班明细（每场剧本 / 角色 / 修仙）</span>
+        <span>当月明细（逐角色工资、修仙分摊与底薪/工龄，全部取自计算时快照）</span>
       </template>
       <el-table :data="detailItems" stripe>
-        <el-table-column label="日期" width="120">
+        <el-table-column label="日期" width="110">
           <template #default="{ row }">{{ row.scheduleDate || '-' }}</template>
         </el-table-column>
-        <el-table-column label="剧本" min-width="150">
+        <el-table-column label="剧本" min-width="130">
           <template #default="{ row }">{{ row.scriptName || '-' }}</template>
         </el-table-column>
-        <el-table-column label="角色" width="90">
+        <el-table-column label="角色" min-width="130">
           <template #default="{ row }">
-            <el-tag v-if="row.roleTypeName" size="small" :type="roleTagType(row.roleType)">
-              {{ row.roleTypeName }}
-            </el-tag>
+            <template v-if="row.characterName">
+              <span>{{ row.characterName }}</span>
+              <el-tag v-if="row.roleTypeName" size="small" :type="roleTagType(row.roleType)" style="margin-left: 4px">
+                {{ row.roleTypeName }}
+              </el-tag>
+            </template>
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column label="时段" width="160">
+        <el-table-column label="时段" width="190">
           <template #default="{ row }">
-            {{ row.startTime && row.endTime ? (row.startTime + ' ~ ' + row.endTime) : '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="修仙" width="80" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="row.isNightShift" type="warning" size="small">是</el-tag>
-            <span v-else-if="row.scheduleId">否</span>
+            <template v-if="row.startsAt">
+              <div>{{ fmtTime(row.startsAt) }} ~ {{ fmtTime(row.endsAt) }}</div>
+              <div :class="row.actualEndAt ? 'actual-end' : 'estimated-end'">
+                {{ row.actualEndAt ? '实际结束 ' + fmtTime(row.actualEndAt) : '预计结束' }}
+              </div>
+            </template>
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column label="修仙时长" width="100" align="center">
+        <el-table-column label="修仙信息" min-width="170">
           <template #default="{ row }">
-            <span v-if="row.nightShiftHours">{{ row.nightShiftHours }}h</span>
+            <template v-if="row.detailType === 5 || row.nightTier">
+              <div>
+                第{{ row.nightTier ?? '-' }}档 / 总池 {{ formatYuan(row.nightPoolAmount) }} /
+                {{ row.recipientCount ?? 0 }}人
+              </div>
+              <div v-if="row.detailType === 5" class="share-amount">本人份额 {{ formatYuan(row.amount) }}</div>
+            </template>
             <span v-else>-</span>
           </template>
         </el-table-column>
@@ -76,9 +89,9 @@
           <template #default="{ row }">{{ payTypeLabel(row.detailType) }}</template>
         </el-table-column>
         <el-table-column label="金额" width="120" align="right">
-          <template #default="{ row }">{{ yuan(row.amount) }}</template>
+          <template #default="{ row }">{{ formatYuan(row.amount) }}</template>
         </el-table-column>
-        <el-table-column prop="description" label="说明" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
       </el-table>
       <el-empty v-if="detailItems.length === 0" description="暂无明细" :image-size="80" />
     </el-card>
@@ -87,7 +100,7 @@
     <el-card class="adjustment-card">
       <template #header>
         <div class="card-header">
-          <span>人工调整（奖惩）</span>
+          <span>人工调整（奖惩，独立展示，不重复计入明细）</span>
           <el-button
             v-if="detail.status === 1"
             type="primary"
@@ -101,7 +114,7 @@
       <el-table :data="detail.adjustments || []" stripe v-if="(detail.adjustments || []).length > 0">
         <el-table-column label="调整金额" width="140" align="right">
           <template #default="{ row }">
-            <span :class="{ negative: Number(row.amount) < 0 }">{{ yuan(row.amount) }}</span>
+            <span :class="{ negative: Number(row.amount) < 0 }">{{ formatYuan(row.amount) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="reason" label="原因" min-width="200" />
@@ -168,8 +181,10 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import dayjs from 'dayjs'
 import { getPayslipDetail, confirmPayroll, markPaid, addAdjustment, removeAdjustment } from '@/api/payroll'
 import { PAYSLIP_STATUS } from '@/utils/constants'
+import { formatYuan, toYuanString } from '@/utils/money'
 
 const route = useRoute()
 
@@ -179,12 +194,9 @@ const detail = ref({})
 
 const payTypeLabels = {
   1: '阶梯底薪',
-  2: '主带',
-  3: '协助',
-  4: '客串',
   5: '修仙补贴',
   6: '工龄奖',
-  7: '调整',
+  8: '角色工资',
 }
 
 function payTypeLabel(type) {
@@ -205,14 +217,18 @@ function roleTagType(roleType) {
   return map[roleType] || 'info'
 }
 
-/** 后端金额字段已是元字符串，直接格式化展示 */
-function yuan(v) {
-  if (v == null || v === '') return '¥0.00'
-  const n = Number(v)
-  return '¥' + (isNaN(n) ? '0.00' : n.toFixed(2))
+function fmtTime(v) {
+  if (!v) return '-'
+  const d = dayjs(v)
+  return d.isValid() ? d.format('HH:mm') : v
 }
 
-// Bug G 修复：后端返回字段为 details（原误用 items 导致明细永远为空）
+function fmtDateTime(v) {
+  if (!v) return '-'
+  const d = dayjs(v)
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : v
+}
+
 const detailItems = computed(() => detail.value.details || [])
 
 async function fetchDetail() {
@@ -229,12 +245,13 @@ async function fetchDetail() {
 // ---- Confirm ----
 async function handleConfirm() {
   try {
-    await ElMessageBox.confirm('确认该工资单无误？', '确认工资', { type: 'warning' })
+    await ElMessageBox.confirm('确认该工资单无误？确认后不可再重算或修改调整。', '确认工资', { type: 'warning' })
   } catch {
     return
   }
   try {
-    await confirmPayroll({ payslipIds: [detail.value.payslipId] })
+    const versions = { [detail.value.payslipId]: detail.value.rowVersion }
+    await confirmPayroll({ payslipIds: [detail.value.payslipId], versions })
     ElMessage.success('工资已确认')
     fetchDetail()
   } catch {
@@ -275,11 +292,14 @@ const adjustRules = {
 async function handleAddAdjustment() {
   const valid = await adjustFormRef.value.validate().catch(() => false)
   if (!valid) return
+  if (!adjustForm.value.amount) {
+    ElMessage.warning('调整金额不能为 0')
+    return
+  }
   adjustSubmitting.value = true
   try {
-    // 金额单位为元，后端 yuanToCents 转分
     await addAdjustment(detail.value.payslipId, {
-      amount: adjustForm.value.amount,
+      amount: toYuanString(adjustForm.value.amount),
       reason: adjustForm.value.reason,
     })
     ElMessage.success('调整已添加')
@@ -339,5 +359,17 @@ onMounted(() => {
 }
 .adjustment-card :deep(.el-empty) {
   padding: 24px 0;
+}
+.actual-end {
+  color: #67c23a;
+  font-size: 12px;
+}
+.estimated-end {
+  color: #909399;
+  font-size: 12px;
+}
+.share-amount {
+  color: #e6a23c;
+  font-size: 12px;
 }
 </style>

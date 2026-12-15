@@ -10,11 +10,13 @@ import com.dmstore.dto.response.DmStaffResponse;
 import com.dmstore.entity.DmSkill;
 import com.dmstore.entity.DmStaff;
 import com.dmstore.entity.Script;
+import com.dmstore.entity.ScriptCharacter;
 import com.dmstore.entity.SysUser;
 import com.dmstore.exception.BusinessException;
 import com.dmstore.exception.ErrorCode;
 import com.dmstore.mapper.DmSkillMapper;
 import com.dmstore.mapper.DmStaffMapper;
+import com.dmstore.mapper.ScriptCharacterMapper;
 import com.dmstore.mapper.ScriptMapper;
 import com.dmstore.mapper.SysUserMapper;
 import com.dmstore.service.DmStaffService;
@@ -38,6 +40,7 @@ public class DmStaffServiceImpl implements DmStaffService {
     private final DmStaffMapper dmStaffMapper;
     private final DmSkillMapper dmSkillMapper;
     private final ScriptMapper scriptMapper;
+    private final ScriptCharacterMapper scriptCharacterMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
 
@@ -155,26 +158,37 @@ public class DmStaffServiceImpl implements DmStaffService {
         if (request.getSkillType() == 2 && request.getRefId() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "剧本技能必须指定剧本ID");
         }
+        String refName = request.getRefName();
         if (request.getSkillType() == 3) {
             if (request.getRefId() == null) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "角色技能必须指定剧本ID");
+                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "角色技能必须指定剧本ID");
             }
             if (request.getCharacterId() == null) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "角色技能必须指定角色ID");
+                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "角色技能必须指定角色ID");
             }
+            Script script = scriptMapper.selectById(request.getRefId());
+            if (script == null || !java.util.Objects.equals(script.getStoreId(), staff.getStoreId())) {
+                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "角色所属剧本不存在");
+            }
+            ScriptCharacter character = scriptCharacterMapper.selectById(request.getCharacterId());
+            if (character == null
+                    || !java.util.Objects.equals(character.getScriptId(), request.getRefId())
+                    || !java.util.Objects.equals(character.getStoreId(), staff.getStoreId())) {
+                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(),
+                        "角色不属于指定剧本或已删除");
+            }
+            refName = character.getName();
         }
 
-        // 检查是否已存在相同技能
+        // 按有效目标键判重：类型 3 按 character_id，其余按 ref_id（空 ID 按名称）
         LambdaQueryWrapper<DmSkill> existWrapper = new LambdaQueryWrapper<>();
         existWrapper.eq(DmSkill::getDmId, dmId)
                 .eq(DmSkill::getSkillType, request.getSkillType());
-        if (request.getRefId() != null) {
-            existWrapper.eq(DmSkill::getRefId, request.getRefId());
-        }
-        if (request.getCharacterId() != null) {
+        if (request.getSkillType() == 3) {
             existWrapper.eq(DmSkill::getCharacterId, request.getCharacterId());
-        }
-        if (request.getRefId() == null && request.getRefName() != null) {
+        } else if (request.getRefId() != null) {
+            existWrapper.eq(DmSkill::getRefId, request.getRefId());
+        } else if (request.getRefName() != null) {
             existWrapper.eq(DmSkill::getRefName, request.getRefName());
         }
         if (dmSkillMapper.selectCount(existWrapper) > 0) {
@@ -186,9 +200,9 @@ public class DmStaffServiceImpl implements DmStaffService {
         skill.setDmId(dmId);
         skill.setSkillType(request.getSkillType());
         skill.setRefId(request.getRefId());
-        skill.setRefName(request.getRefName());
+        skill.setRefName(refName != null ? refName : "");
         skill.setProficiency(request.getProficiency());
-        skill.setCharacterId(request.getCharacterId());
+        skill.setCharacterId(request.getSkillType() == 3 ? request.getCharacterId() : null);
         skill.setCreatedAt(LocalDateTime.now());
         skill.setUpdatedAt(LocalDateTime.now());
         dmSkillMapper.insert(skill);

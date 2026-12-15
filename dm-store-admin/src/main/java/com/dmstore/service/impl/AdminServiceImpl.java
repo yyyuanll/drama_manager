@@ -71,7 +71,7 @@ public class AdminServiceImpl implements AdminService {
                 totalRechargeCents += m.getTotalRecharge();
             }
         }
-        resp.setTotalRevenue(MoneyUtil.centsToYuanStr(totalRechargeCents.intValue()));
+        resp.setTotalRevenue(MoneyUtil.centsToYuanStr(totalRechargeCents));
 
         Long totalSessions = scheduleMapper.selectCount(new LambdaQueryWrapper<Schedule>()
                 .eq(Schedule::getStoreId, storeId));
@@ -92,7 +92,7 @@ public class AdminServiceImpl implements AdminService {
             Long monthRevenue = getMonthlyRevenue(storeId, start.atStartOfDay(), end.plusDays(1).atStartOfDay());
             Map<String, String> item = new LinkedHashMap<>();
             item.put("month", ym.format(YM_FORMAT));
-            item.put("amount", MoneyUtil.centsToYuanStr(monthRevenue.intValue()));
+            item.put("amount", MoneyUtil.centsToYuanStr(monthRevenue));
             monthlyRevenue.add(item);
         }
         resp.setMonthlyRevenue(monthlyRevenue);
@@ -113,9 +113,9 @@ public class AdminServiceImpl implements AdminService {
         resp.setYearMonth(yearMonth);
 
         Long monthRevenue = getMonthlyRevenue(storeId, startDateTime, endDateTime);
-        resp.setTotalRevenue(MoneyUtil.centsToYuanStr(monthRevenue.intValue()));
+        resp.setTotalRevenue(MoneyUtil.centsToYuanStr(monthRevenue));
 
-        Integer totalExpenseCents = 0;
+        long totalExpenseCents = 0L;
         List<Expense> expenses = expenseMapper.selectList(new LambdaQueryWrapper<Expense>()
                 .eq(Expense::getStoreId, storeId)
                 .ge(Expense::getExpenseDate, start)
@@ -127,7 +127,7 @@ public class AdminServiceImpl implements AdminService {
         }
         resp.setTotalExpense(MoneyUtil.centsToYuanStr(totalExpenseCents));
 
-        Integer totalPayrollCents = 0;
+        long totalPayrollCents = 0L;
         List<Payslip> payslips = payslipMapper.selectList(new LambdaQueryWrapper<Payslip>()
                 .eq(Payslip::getStoreId, storeId)
                 .eq(Payslip::getYearMonth, yearMonth));
@@ -138,7 +138,7 @@ public class AdminServiceImpl implements AdminService {
         }
         resp.setTotalPayroll(MoneyUtil.centsToYuanStr(totalPayrollCents));
 
-        int profitCents = monthRevenue.intValue() - totalExpenseCents - totalPayrollCents;
+        long profitCents = monthRevenue - totalExpenseCents - totalPayrollCents;
         resp.setProfit(MoneyUtil.centsToYuanStr(profitCents));
 
         Long sessionCount = scheduleMapper.selectCount(new LambdaQueryWrapper<Schedule>()

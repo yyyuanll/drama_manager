@@ -140,12 +140,12 @@
               </template>
             </el-table-column>
             <el-table-column prop="scriptName" label="剧本" min-width="160" />
-            <el-table-column label="时间段" width="160">
+            <el-table-column label="时间段" width="180">
               <template #default="{ row }">
-                {{ row.startTime }} ~ {{ row.endTime }}
+                {{ row.startTime }} ~ {{ row.endDate && row.endDate !== row.scheduleDate ? '次日 ' : '' }}{{ row.endTime }}
               </template>
             </el-table-column>
-            <el-table-column prop="room" label="房间" width="100" />
+            <el-table-column prop="roomName" label="房间" width="100" />
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
                 <el-tag :type="scheduleStatusType(row.status)" size="small">

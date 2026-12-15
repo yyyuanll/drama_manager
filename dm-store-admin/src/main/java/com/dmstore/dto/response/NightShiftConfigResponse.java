@@ -10,6 +10,7 @@ public class NightShiftConfigResponse {
 
     private Long configId;
     private Long storeId;
+    private Long scriptId;
     private LocalTime tier1Start;
     private LocalTime tier1End;
     private String tier1Amount;
@@ -20,6 +21,7 @@ public class NightShiftConfigResponse {
     private LocalTime tier3End;
     private String tier3Amount;
     private String remark;
+    private Integer rowVersion;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

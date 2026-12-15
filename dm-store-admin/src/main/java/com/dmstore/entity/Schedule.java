@@ -10,6 +10,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 
+/**
+ * 排班实体。
+ * 注意：starts_at / ends_at / room_key 为数据库生成列，不在此声明为可写字段。
+ */
 @Data
 @TableName("schedule")
 public class Schedule {
@@ -19,20 +23,32 @@ public class Schedule {
     private Long scriptId;
     private LocalDate scheduleDate;
     private LocalTime startTime;
+    private LocalDate endDate;
     private LocalTime endTime;
+    private LocalDateTime actualEndAt;
     private Integer playerCount;
-    private Long leadDmId;
-    private String supportDmIds;
-    private String cameoDmIds;
     private String roomName;
+    private String scriptNameSnapshot;
+    private String nightRuleSnapshot;
     private Integer isNightShift;
+    private Integer nightTier;
+    private Integer nightPoolCents;
+    private Integer nightRecipientCount;
     private Integer nightExtra;
-    private LocalTime actualEndTime;
     private Integer status;
     private String remark;
+    private Integer rowVersion;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     @TableLogic
     private Integer deleted;
+
+    public LocalDateTime startsAt() {
+        return scheduleDate != null && startTime != null ? LocalDateTime.of(scheduleDate, startTime) : null;
+    }
+
+    public LocalDateTime endsAt() {
+        return endDate != null && endTime != null ? LocalDateTime.of(endDate, endTime) : null;
+    }
 }

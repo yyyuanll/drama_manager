@@ -25,7 +25,7 @@
         <el-card class="summary-card">
           <el-statistic title="总收入" :value-style="{ color: '#67c23a' }">
             <template #default>
-              {{ formatMoney(dashboard.totalRevenue) }}
+              {{ formatYuan(dashboard.totalRevenue) }}
             </template>
           </el-statistic>
         </el-card>
@@ -34,7 +34,7 @@
         <el-card class="summary-card">
           <el-statistic title="总支出" :value-style="{ color: '#f56c6c' }">
             <template #default>
-              {{ formatMoney(dashboard.totalExpense) }}
+              {{ formatYuan(dashboard.totalExpense) }}
             </template>
           </el-statistic>
         </el-card>
@@ -43,7 +43,7 @@
         <el-card class="summary-card">
           <el-statistic title="总工资" :value-style="{ color: '#e6a23c' }">
             <template #default>
-              {{ formatMoney(dashboard.totalPayroll) }}
+              {{ formatYuan(dashboard.totalPayroll) }}
             </template>
           </el-statistic>
         </el-card>
@@ -52,7 +52,7 @@
         <el-card class="summary-card">
           <el-statistic title="利润" :value-style="profitValueStyle">
             <template #default>
-              {{ formatMoney(profit) }}
+              {{ formatYuan(profit) }}
             </template>
           </el-statistic>
         </el-card>
@@ -75,10 +75,10 @@
             <div
               class="bar-fill"
               :style="{ width: barWidth(item.revenue), backgroundColor: '#409eff' }"
-              :title="formatMoney(item.revenue)"
+              :title="formatYuan(item.revenue)"
             ></div>
           </div>
-          <div class="bar-value">{{ formatMoney(item.revenue) }}</div>
+          <div class="bar-value">{{ formatYuan(item.revenue) }}</div>
         </div>
       </div>
       <el-empty v-else description="暂无月度数据" :image-size="80" />
@@ -126,7 +126,7 @@ import { getDashboard, getMonthlySummary } from '@/api/admin'
 import { formatMoney } from '@/utils/money'
 
 const loading = ref(false)
-const selectedMonth = ref('')
+const selectedMonth = ref(dayjs().format('YYYY-MM'))
 const dashboard = ref({
   totalRevenue: 0,
   totalExpense: 0,
@@ -139,8 +139,8 @@ const dashboard = ref({
 const monthlySummary = ref([])
 
 const profit = computed(() => {
-  const rev = dashboard.value.totalRevenue || 0
-  const exp = (dashboard.value.totalExpense || 0) + (dashboard.value.totalPayroll || 0)
+  const rev = Number(dashboard.value.totalRevenue || 0)
+  const exp = Number(dashboard.value.totalExpense || 0) + Number(dashboard.value.totalPayroll || 0)
   return rev - exp
 })
 
@@ -149,8 +149,8 @@ const profitValueStyle = computed(() => ({
 }))
 
 function barWidth(revenue) {
-  const max = Math.max(...monthlySummary.value.map((m) => m.revenue || 0), 1)
-  return Math.round(((revenue || 0) / max) * 100) + '%'
+  const max = Math.max(...monthlySummary.value.map((m) => Number(m.revenue) || 0), 1)
+  return Math.round(((Number(revenue) || 0) / max) * 100) + '%'
 }
 
 async function fetchDashboard() {
@@ -159,14 +159,15 @@ async function fetchDashboard() {
     const res = await getDashboard()
     if (res) {
       dashboard.value = {
+        ...dashboard.value,
         totalRevenue: res.totalRevenue || 0,
-        totalExpense: res.totalExpense || 0,
-        totalPayroll: res.totalPayroll || 0,
         totalMembers: res.totalMembers || 0,
-        newMembersThisMonth: res.newMembersThisMonth || 0,
-        sessionsThisMonth: res.sessionsThisMonth || 0,
         totalSessions: res.totalSessions || 0,
       }
+      monthlySummary.value = (res.monthlyRevenue || []).map((item) => ({
+        month: item.month,
+        revenue: item.amount,
+      }))
     }
   } catch {
     // error handled in interceptor
@@ -177,10 +178,17 @@ async function fetchDashboard() {
 
 async function fetchMonthlySummary() {
   try {
-    const res = await getMonthlySummary({
-      yearMonth: selectedMonth.value || undefined,
-    })
-    monthlySummary.value = res || {}
+    const res = await getMonthlySummary({ yearMonth: selectedMonth.value })
+    if (res) {
+      dashboard.value = {
+        ...dashboard.value,
+        totalRevenue: res.totalRevenue || 0,
+        totalExpense: res.totalExpense || 0,
+        totalPayroll: res.totalPayroll || 0,
+        sessionsThisMonth: res.sessionCount || 0,
+        newMembersThisMonth: res.newMemberCount || 0,
+      }
+    }
   } catch {
     // error handled in interceptor
   }
@@ -190,9 +198,9 @@ function handleMonthChange() {
   fetchMonthlySummary()
 }
 
-onMounted(() => {
-  fetchDashboard()
-  fetchMonthlySummary()
+onMounted(async () => {
+  await fetchDashboard()
+  await fetchMonthlySummary()
 })
 </script>
 

@@ -4,13 +4,15 @@
       <template #header>
         <span>{{ isEdit ? '编辑排班' : '创建排班' }}</span>
       </template>
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-width="110px"
-        style="max-width: 800px"
-      >
+      <el-alert
+        v-if="loadError"
+        :title="loadError"
+        type="error"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 16px"
+      />
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" style="max-width: 860px">
         <el-form-item label="选择剧本" prop="scriptId">
           <el-select
             v-model="form.scriptId"
@@ -22,21 +24,29 @@
             <el-option
               v-for="s in scriptOptions"
               :key="s.scriptId"
-              :label="`${s.name} (${s.playerMin}-${s.playerMax}人)`"
+              :label="`${s.name} (${s.playerMin}-${s.playerMax}人)${s.schedulable === false ? ' [不可排]' : ''}`"
               :value="s.scriptId"
+              :disabled="s.schedulable === false"
             />
           </el-select>
+          <div v-if="selectedScript && selectedScript.schedulable === false" class="hint warn">
+            {{ selectedScript.unschedulableReason || '该剧本当前不可排班' }}
+          </div>
         </el-form-item>
-        <el-form-item label="排班日期" prop="scheduleDate">
-          <el-date-picker
-            v-model="form.scheduleDate"
-            type="date"
-            placeholder="选择日期"
-            value-format="YYYY-MM-DD"
-            style="width: 100%"
-          />
-        </el-form-item>
+
         <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="开场日期" prop="scheduleDate">
+              <el-date-picker
+                v-model="form.scheduleDate"
+                type="date"
+                placeholder="选择开场日期"
+                value-format="YYYY-MM-DD"
+                style="width: 100%"
+                @change="handleScheduleDateChange"
+              />
+            </el-form-item>
+          </el-col>
           <el-col :span="12">
             <el-form-item label="开始时间" prop="startTime">
               <el-time-picker
@@ -44,6 +54,19 @@
                 placeholder="开始时间"
                 format="HH:mm"
                 value-format="HH:mm"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="结束日期" prop="endDate">
+              <el-date-picker
+                v-model="form.endDate"
+                type="date"
+                placeholder="结束日期（跨夜为次日）"
+                value-format="YYYY-MM-DD"
                 style="width: 100%"
               />
             </el-form-item>
@@ -60,10 +83,11 @@
             </el-form-item>
           </el-col>
         </el-row>
+
         <el-form-item label="玩家人数" prop="playerCount">
           <el-input-number
             v-model="form.playerCount"
-            :min="1"
+            :min="selectedScript?.playerMin || 1"
             :max="selectedScript?.playerMax || 99"
             style="width: 200px"
           />
@@ -71,102 +95,86 @@
             剧本要求: {{ selectedScript.playerMin }}-{{ selectedScript.playerMax }}人
           </span>
         </el-form-item>
+        <el-form-item label="房间名">
+          <el-input v-model="form.roomName" placeholder="可留空（空白房间不校验撞档）" maxlength="50" />
+        </el-form-item>
 
-        <!-- 角色分配（当剧本有角色数据时显示） -->
-        <template v-if="leadCharacters.length > 0">
-          <el-divider content-position="left">角色分配 (主角必须分配)</el-divider>
-          <el-form-item
-            v-for="char in leadCharacters"
-            :key="char.characterId"
-            :label="char.name + ' (主角)'"
-          >
+        <el-divider content-position="left">角色分配（主角必选，其余可选；同一 DM 可在同场兼任多个角色）</el-divider>
+        <el-alert
+          v-if="form.scriptId && !loadError && scriptCharacters.length === 0"
+          title="该剧本未配置角色，补齐前不可排班"
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+        />
+        <el-form-item
+          v-for="char in scriptCharacters"
+          :key="char.characterId"
+          :label="`${char.name}（${CHARACTER_ROLE_TYPES[char.roleType]}）`"
+        >
+          <div class="char-row">
+            <span class="char-meta">
+              {{ formatYuan(char.rolePay) }}
+              <el-tag v-if="char.nightEligible" type="warning" size="small" style="margin-left: 6px">修仙</el-tag>
+            </span>
             <el-select
-              v-model="characterAssignments[char.characterId]"
-              placeholder="选择DM"
+              v-model="assignments[char.characterId]"
+              :placeholder="char.roleType === 1 ? '选择DM（必选）' : '可选'"
+              :clearable="char.roleType !== 1"
               filterable
-              style="width: 100%"
-              @change="onCharacterDmChange"
+              style="flex: 1"
+              @change="schedulePreview"
             >
               <el-option
-                v-for="dm in (availableDms[char.characterId] || [])"
+                v-for="dm in candidateOptions(char)"
                 :key="dm.dmId"
-                :label="dm.dmName + (dm.proficiency ? ' [' + '⭐'.repeat(dm.proficiency) + ']' : '') + (dm.hasConflict ? ' (冲突)' : '')"
+                :label="candidateLabel(dm)"
                 :value="dm.dmId"
-                :disabled="dm.hasConflict"
+                :disabled="!dm.available"
               />
             </el-select>
-          </el-form-item>
+          </div>
+        </el-form-item>
 
-          <template v-if="supportCharacters.length > 0 || cameoCharacters.length > 0">
-            <el-divider content-position="left">配角/客串分配 (可选)</el-divider>
-            <el-form-item
-              v-for="char in [...supportCharacters, ...cameoCharacters]"
-              :key="char.characterId"
-              :label="char.name + ' (' + CHARACTER_ROLE_TYPES[char.roleType] + ')'"
-            >
-              <el-select
-                v-model="characterAssignments[char.characterId]"
-                placeholder="可选（当天灵活安排）"
-                filterable
-                clearable
-                style="width: 100%"
-              >
-                <el-option
-                  v-for="dm in dmStaffOptions"
-                  :key="dm.dmId"
-                  :label="dm.name"
-                  :value="dm.dmId"
-                />
-              </el-select>
-            </el-form-item>
-          </template>
-        </template>
+        <el-divider content-position="left">修仙补贴预览（按结束时间自动判定）</el-divider>
+        <div v-if="previewData" class="preview-box">
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="时间来源">
+              <el-tag size="small" :type="previewData.timeSource === 'ACTUAL' ? 'success' : 'info'">
+                {{ previewData.timeSource === 'ACTUAL' ? '实际结束' : '预计结束' }}
+              </el-tag>
+              {{ previewData.effectiveEndAt || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="命中档位">
+              <span v-if="previewData.tier">{{ previewData.tier }} 档</span>
+              <span v-else>未命中</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="该档总池">{{ formatYuan(previewData.poolAmount) }}</el-descriptions-item>
+            <el-descriptions-item label="平分人数">{{ previewData.recipientCount }}</el-descriptions-item>
+            <el-descriptions-item label="实际发放合计">{{ formatYuan(previewData.distributedAmount) }}</el-descriptions-item>
+            <el-descriptions-item label="提示">
+              <el-tag v-for="h in previewData.hints || []" :key="h" type="warning" size="small" style="margin-right: 4px">
+                {{ h }}
+              </el-tag>
+              <span v-if="!(previewData.hints || []).length">-</span>
+            </el-descriptions-item>
+          </el-descriptions>
+          <div v-if="(previewData.shares || []).length" class="shares">
+            <span v-for="sh in previewData.shares" :key="sh.dmId" class="share-item">
+              {{ sh.dmName || ('DM' + sh.dmId) }}：{{ formatYuan(sh.amount) }}
+            </span>
+          </div>
+        </div>
+        <div v-else class="hint">选择角色 DM 且填写完整时间后显示预览</div>
 
-        <!-- 旧版DM下拉（当剧本没有角色数据时回退） -->
-        <template v-else>
-        <el-form-item label="领队DM" prop="leadDmId">
-          <el-select v-model="form.leadDmId" placeholder="请选择领队DM" filterable style="width: 100%">
-            <el-option
-              v-for="dm in dmStaffOptions"
-              :key="dm.dmId"
-              :label="dm.name"
-              :value="dm.dmId"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="辅助DM" prop="supportDmIds">
-          <el-select v-model="form.supportDmIds" placeholder="请选择辅助DM" multiple filterable style="width: 100%">
-            <el-option
-              v-for="dm in dmStaffOptions"
-              :key="dm.dmId"
-              :label="dm.name"
-              :value="dm.dmId"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="客串DM" prop="cameoDmIds">
-          <el-select v-model="form.cameoDmIds" placeholder="请选择客串DM" multiple filterable style="width: 100%">
-            <el-option
-              v-for="dm in dmStaffOptions"
-              :key="dm.dmId"
-              :label="dm.name"
-              :value="dm.dmId"
-            />
-          </el-select>
-        </el-form-item>
-        </template>
-
-        <el-form-item label="房间名" prop="roomName">
-          <el-input v-model="form.roomName" placeholder="请输入房间名" />
-        </el-form-item>
-        <el-form-item label="修仙场" prop="isNightShift">
-          <el-switch v-model="form.isNightShift" :active-value="1" :inactive-value="0" />
-        </el-form-item>
-        <el-form-item label="备注" prop="remark">
+        <el-form-item label="备注" prop="remark" style="margin-top: 16px">
           <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="备注信息" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
+          <el-button type="primary" :loading="submitting" :disabled="!!loadError" @click="handleSubmit">
+            保存
+          </el-button>
           <el-button @click="handleCancel">取消</el-button>
         </el-form-item>
       </el-form>
@@ -178,65 +186,94 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { createSchedule, updateSchedule, getScheduleDetail, getDmStaffs, getAvailableDms } from '@/api/schedule'
+import {
+  createSchedule,
+  updateSchedule,
+  getScheduleDetail,
+  getDmStaffs,
+  getAvailableDms,
+  previewNight,
+} from '@/api/schedule'
 import { getScripts, getScriptDetail } from '@/api/script'
 import { CHARACTER_ROLE_TYPES } from '@/utils/constants'
+import { formatYuan } from '@/utils/money'
 
 const router = useRouter()
 const route = useRoute()
 const formRef = ref(null)
 const submitting = ref(false)
 
-const editId = route.query.id ? Number(route.query.id) : null
+const editId = route.query.id ? String(route.query.id) : null
 const isEdit = !!editId
 
 const scriptOptions = ref([])
 const dmStaffOptions = ref([])
 const selectedScript = ref(null)
 const scriptCharacters = ref([])
+const scriptVersion = ref(null)
 const availableDms = ref({})
-const characterAssignments = reactive({})
+const assignments = reactive({})
+const previewData = ref(null)
+const loadError = ref('')
+const rowVersion = ref(0)
 
-const leadCharacters = computed(() =>
-  scriptCharacters.value.filter((c) => c.roleType === 1)
-)
-const supportCharacters = computed(() =>
-  scriptCharacters.value.filter((c) => c.roleType === 2)
-)
-const cameoCharacters = computed(() =>
-  scriptCharacters.value.filter((c) => c.roleType === 3)
-)
+let candidateToken = 0
+let previewToken = 0
 
 const form = reactive({
   scriptId: null,
   scheduleDate: '',
   startTime: '',
+  endDate: '',
   endTime: '',
   playerCount: null,
-  leadDmId: null,
-  supportDmIds: [],
-  cameoDmIds: [],
   roomName: '',
-  isNightShift: 0,
   remark: '',
 })
 
 const rules = {
   scriptId: [{ required: true, message: '请选择剧本', trigger: 'change' }],
-  scheduleDate: [{ required: true, message: '请选择日期', trigger: 'change' }],
+  scheduleDate: [{ required: true, message: '请选择开场日期', trigger: 'change' }],
   startTime: [{ required: true, message: '请选择开始时间', trigger: 'change' }],
+  endDate: [{ required: true, message: '请选择结束日期', trigger: 'change' }],
   endTime: [{ required: true, message: '请选择结束时间', trigger: 'change' }],
   playerCount: [{ required: true, message: '请输入玩家人数', trigger: 'blur' }],
-  leadDmId: [{
-    validator: (_rule, value, callback) => {
-      if (scriptCharacters.value.length === 0 && !value) {
-        callback(new Error('请选择领队DM'))
-      } else {
-        callback()
-      }
-    },
-    trigger: 'change',
-  }],
+}
+
+const dmNameCache = computed(() => {
+  const map = {}
+  for (const dm of dmStaffOptions.value) map[dm.dmId] = dm.name
+  return map
+})
+
+const REASON_LABELS = {
+  INACTIVE: '非在职',
+  ON_LEAVE: '请假中',
+  SKILL: '缺角色技能',
+  MAJOR_CONFLICT: '跨场主角冲突',
+}
+
+function candidateLabel(dm) {
+  const stars = dm.proficiency ? ' ' + '⭐'.repeat(dm.proficiency) : ''
+  const reasons = (dm.unavailableReasons || []).map((r) => REASON_LABELS[r] || r)
+  return dm.dmName + stars + (reasons.length ? ` (${reasons.join('、')})` : '')
+}
+
+function candidateOptions(char) {
+  const list = availableDms.value[char.characterId] || []
+  const current = assignments[char.characterId]
+  if (current && !list.some((d) => String(d.dmId) === String(current))) {
+    const name = dmNameCache.value[current] || `DM ${current}`
+    return [...list, { dmId: current, dmName: name, available: true, unavailableReasons: [] }]
+  }
+  return list
+}
+
+function handleScheduleDateChange(val) {
+  if (!val) return
+  if (!form.endDate || form.endDate < val) {
+    form.endDate = val
+  }
 }
 
 async function loadScripts() {
@@ -244,7 +281,7 @@ async function loadScripts() {
     const res = await getScripts({ page: 1, size: 999, status: 1 })
     scriptOptions.value = res.records || []
   } catch {
-    // handled by interceptor
+    scriptOptions.value = []
   }
 }
 
@@ -253,61 +290,119 @@ async function loadDmStaff() {
     const res = await getDmStaffs({ page: 1, size: 999, status: 1 })
     dmStaffOptions.value = res.records || []
   } catch {
-    // handled by interceptor
+    dmStaffOptions.value = []
   }
 }
 
 async function handleScriptChange(scriptId) {
-  selectedScript.value = scriptOptions.value.find((s) => s.scriptId === scriptId) || null
+  selectedScript.value = scriptOptions.value.find((s) => String(s.scriptId) === String(scriptId)) || null
   form.playerCount = null
   scriptCharacters.value = []
+  scriptVersion.value = null
   availableDms.value = {}
-  Object.keys(characterAssignments).forEach((k) => delete characterAssignments[k])
-
+  previewData.value = null
+  loadError.value = ''
+  Object.keys(assignments).forEach((k) => delete assignments[k])
   if (!scriptId) return
+  await loadScriptCharacters(scriptId)
+  await refreshCandidates()
+  schedulePreview()
+}
 
+async function loadScriptCharacters(scriptId) {
   try {
     const detail = await getScriptDetail(scriptId)
     scriptCharacters.value = detail.characters || []
+    scriptVersion.value = detail.rowVersion
+    loadError.value = ''
   } catch {
     scriptCharacters.value = []
-  }
-
-  if (scriptCharacters.value.length > 0) {
-    await refreshAvailableDms()
+    scriptVersion.value = null
+    loadError.value = '剧本详情加载失败，请刷新页面重试'
   }
 }
 
-function onCharacterDmChange() {
-  // handled via v-model binding; this is for side effects if needed
+function hasCompleteTime() {
+  return !!(form.scheduleDate && form.startTime && form.endDate && form.endTime)
 }
 
-async function refreshAvailableDms() {
-  if (!form.scriptId || !form.scheduleDate || !form.startTime || !form.endTime) return
-  if (leadCharacters.value.length === 0) return
+async function refreshCandidates() {
+  if (!form.scriptId || !scriptCharacters.value.length || !hasCompleteTime()) {
+    availableDms.value = {}
+    return
+  }
+  const token = ++candidateToken
   try {
     const res = await getAvailableDms({
       scriptId: form.scriptId,
       scheduleDate: form.scheduleDate,
       startTime: form.startTime,
+      endDate: form.endDate,
       endTime: form.endTime,
+      excludeScheduleId: editId,
     })
+    if (token !== candidateToken) return
     const map = {}
     ;(res || []).forEach((char) => {
       map[char.characterId] = char.availableDms || []
     })
     availableDms.value = map
   } catch {
-    availableDms.value = {}
+    if (token === candidateToken) availableDms.value = {}
   }
 }
 
-// 当日期或时间变化时刷新可用DM
+function buildAssignments() {
+  const list = []
+  for (const char of scriptCharacters.value) {
+    const dmId = assignments[char.characterId]
+    if (dmId != null && dmId !== '') {
+      list.push({ characterId: char.characterId, dmId })
+    }
+  }
+  return list
+}
+
+function buildPreviewPayload() {
+  const list = buildAssignments()
+  if (!form.scriptId || !list.length || !hasCompleteTime() || scriptVersion.value == null) return null
+  return {
+    scriptId: form.scriptId,
+    scriptVersion: Number(scriptVersion.value),
+    scheduleDate: form.scheduleDate,
+    startTime: form.startTime,
+    endDate: form.endDate,
+    endTime: form.endTime,
+    playerCount: form.playerCount || 1,
+    roomName: form.roomName,
+    remark: form.remark,
+    characterAssignments: list,
+    ...(editId ? { scheduleId: editId } : {}),
+  }
+}
+
+async function schedulePreview() {
+  const payload = buildPreviewPayload()
+  if (!payload) {
+    previewData.value = null
+    return
+  }
+  const token = ++previewToken
+  try {
+    const res = await previewNight(payload)
+    if (token !== previewToken) return
+    previewData.value = res
+  } catch {
+    if (token === previewToken) previewData.value = null
+  }
+}
+
 watch(
-  () => [form.scheduleDate, form.startTime, form.endTime],
+  () => [form.scheduleDate, form.startTime, form.endDate, form.endTime],
   () => {
-    if (scriptCharacters.value.length > 0) {
-      refreshAvailableDms()
+    if (form.scriptId && scriptCharacters.value.length > 0) {
+      refreshCandidates()
+      schedulePreview()
     }
   }
 )
@@ -315,47 +410,41 @@ watch(
 async function handleSubmit() {
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
-
-  // 手动校验主角角色分配（characterAssignments 不在 form 中，el-form 无法自动校验）
-  if (leadCharacters.value.length > 0) {
-    for (const char of leadCharacters.value) {
-      if (!characterAssignments[char.characterId]) {
-        ElMessage.warning('请为 ' + char.name + ' 选择DM')
-        return
-      }
+  if (loadError.value) return
+  if (!scriptCharacters.value.length) {
+    ElMessage.warning('该剧本未配置角色，无法排班')
+    return
+  }
+  for (const char of scriptCharacters.value) {
+    if (char.roleType === 1 && !assignments[char.characterId]) {
+      ElMessage.warning(`请为角色「${char.name}」选择DM`)
+      return
     }
   }
-
+  const list = buildAssignments()
+  if (!list.length) {
+    ElMessage.warning('至少需要一条有效的角色分配')
+    return
+  }
   submitting.value = true
   try {
-    const data = { ...form }
-
-    if (scriptCharacters.value.length > 0) {
-      // 构建角色分配列表
-      const assignments = []
-      for (const charId of Object.keys(characterAssignments)) {
-        const dmId = characterAssignments[charId]
-        if (dmId != null) {
-          assignments.push({ characterId: charId, dmId: dmId })
-        }
-      }
-      data.characterAssignments = assignments
-
-      // 推导遗留字段（向后兼容）
-      const leadChar = leadCharacters.value[0]
-      data.leadDmId = leadChar ? (characterAssignments[leadChar.characterId] || null) : null
-      data.supportDmIds = supportCharacters.value
-        .map((c) => characterAssignments[c.characterId])
-        .filter(Boolean)
-      data.cameoDmIds = cameoCharacters.value
-        .map((c) => characterAssignments[c.characterId])
-        .filter(Boolean)
+    const payload = {
+      scriptId: form.scriptId,
+      scriptVersion: Number(scriptVersion.value),
+      scheduleDate: form.scheduleDate,
+      startTime: form.startTime,
+      endDate: form.endDate,
+      endTime: form.endTime,
+      playerCount: form.playerCount,
+      roomName: form.roomName,
+      remark: form.remark,
+      characterAssignments: list,
     }
-
     if (isEdit) {
-      await updateSchedule(editId, data)
+      payload.rowVersion = rowVersion.value
+      await updateSchedule(editId, payload)
     } else {
-      await createSchedule(data)
+      await createSchedule(payload)
     }
     ElMessage.success(isEdit ? '排班更新成功' : '排班创建成功')
     router.push(isEdit ? `/schedules/${editId}` : '/schedules')
@@ -367,7 +456,7 @@ async function handleSubmit() {
 }
 
 function handleCancel() {
-  router.push('/schedules')
+  router.push(isEdit ? `/schedules/${editId}` : '/schedules')
 }
 
 onMounted(async () => {
@@ -382,39 +471,26 @@ async function loadForEdit() {
     const detail = await getScheduleDetail(editId)
     form.scriptId = detail.scriptId
     form.scheduleDate = detail.scheduleDate
-    form.startTime = detail.startTime
-    form.endTime = detail.endTime
+    form.startTime = (detail.startTime || '').slice(0, 5)
+    form.endDate = detail.endDate
+    form.endTime = (detail.endTime || '').slice(0, 5)
     form.playerCount = detail.playerCount
-    form.leadDmId = detail.leadDmId
     form.roomName = detail.roomName || ''
-    form.isNightShift = detail.isNightShift || 0
     form.remark = detail.remark || ''
+    rowVersion.value = detail.rowVersion
+    selectedScript.value = scriptOptions.value.find((s) => String(s.scriptId) === String(detail.scriptId)) || null
 
-    selectedScript.value = scriptOptions.value.find((s) => s.scriptId === detail.scriptId) || null
-    try {
-      const scriptDetail = await getScriptDetail(detail.scriptId)
-      scriptCharacters.value = scriptDetail.characters || []
-    } catch {
-      scriptCharacters.value = []
-    }
-
-    // 回填角色分配
-    Object.keys(characterAssignments).forEach((k) => delete characterAssignments[k])
-    if (detail.characterAssignments && detail.characterAssignments.length > 0) {
+    Object.keys(assignments).forEach((k) => delete assignments[k])
+    if (detail.characterAssignments) {
       for (const a of detail.characterAssignments) {
-        characterAssignments[a.characterId] = a.dmId
+        assignments[a.characterId] = a.dmId
       }
-    } else {
-      // 旧版字段回填
-      form.supportDmIds = []
-      form.cameoDmIds = []
     }
-
-    if (scriptCharacters.value.length > 0) {
-      await refreshAvailableDms()
-    }
+    await loadScriptCharacters(detail.scriptId)
+    await refreshCandidates()
+    await schedulePreview()
   } catch {
-    // handled by interceptor
+    loadError.value = '排班详情加载失败，无法编辑或提交'
   }
 }
 </script>
@@ -424,5 +500,36 @@ async function loadForEdit() {
   margin-left: 12px;
   color: #909399;
   font-size: 13px;
+}
+.hint.warn {
+  color: #e6a23c;
+  display: block;
+  margin-left: 0;
+  margin-top: 4px;
+}
+.char-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.char-meta {
+  width: 140px;
+  color: #606266;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.preview-box {
+  background: #f5f7fa;
+  border-radius: 6px;
+  padding: 12px;
+}
+.shares {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  color: #303133;
 }
 </style>

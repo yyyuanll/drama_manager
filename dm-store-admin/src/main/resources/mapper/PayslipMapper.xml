@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dmstore.mapper.PayslipMapper">
+
+    <select id="selectDraftStoreMonths" resultType="com.dmstore.dto.StoreMonthRow">
+        SELECT DISTINCT store_id, `year_month` AS year_month
+        FROM payslip
+        WHERE status = 1 AND deleted = 0
+    </select>
+
+    <select id="selectDueDraftDmIds" resultType="java.lang.Long">
+        SELECT DISTINCT p.dm_id
+        FROM payslip p
+        JOIN schedule_character_assignment a
+          ON a.store_id = p.store_id AND a.dm_id = p.dm_id AND a.deleted = 0
+        JOIN `schedule` s
+          ON s.schedule_id = a.schedule_id AND s.store_id = a.store_id AND s.script_id = a.script_id
+        WHERE p.store_id = #{storeId} AND p.`year_month` = #{yearMonth}
+          AND p.status = 1 AND p.deleted = 0
+          AND s.deleted = 0 AND s.status &lt;&gt; 5
+          AND s.schedule_date &gt;= #{monthStart} AND s.schedule_date &lt; #{nextMonthStart}
+          AND (p.calculated_at IS NULL OR s.ends_at &gt; p.calculated_at)
+          AND s.ends_at &lt;= #{asOf}
+    </select>
+</mapper>

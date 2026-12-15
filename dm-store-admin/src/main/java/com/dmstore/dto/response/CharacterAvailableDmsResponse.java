@@ -9,5 +9,7 @@ public class CharacterAvailableDmsResponse {
     private Long characterId;
     private String characterName;
     private Integer roleType;
+    private String rolePay;
+    private Boolean nightEligible;
     private List<AvailableDmResponse> availableDms;
 }

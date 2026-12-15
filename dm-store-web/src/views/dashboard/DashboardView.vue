@@ -22,7 +22,7 @@
             </div>
             <div class="stat-info">
               <div class="stat-label">累计营收</div>
-              <div class="stat-value">{{ formatMoney(stats.totalRevenue) }}</div>
+              <div class="stat-value">{{ formatYuan(stats.totalRevenue) }}</div>
             </div>
           </div>
         </el-card>
@@ -65,7 +65,7 @@
             <el-table-column prop="memberName" label="会员" min-width="100" />
             <el-table-column label="金额" width="120">
               <template #default="{ row }">
-                {{ formatMoney(row.amount) }}
+                {{ formatYuan(row.amount) }}
               </template>
             </el-table-column>
             <el-table-column prop="createdAt" label="时间" min-width="160" />
@@ -99,7 +99,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { UserFilled, Money, Calendar, Collection, Plus, User, Coin } from '@element-plus/icons-vue'
 import { getDashboard } from '@/api/admin'
 import { getTransactions } from '@/api/member'
-import { formatMoney } from '@/utils/money'
+import { formatYuan } from '@/utils/money'
 
 const loading = ref(false)
 

@@ -15,6 +15,7 @@ public class NightShiftConfig {
     @TableId(type = IdType.ASSIGN_ID)
     private Long configId;
     private Long storeId;
+    private Long scriptId;
     private LocalTime tier1Start;
     private LocalTime tier1End;
     private Integer tier1Amount;

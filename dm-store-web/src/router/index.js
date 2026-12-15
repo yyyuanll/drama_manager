@@ -137,7 +137,7 @@ const routes = [
         path: 'night-shift-config',
         name: 'NightShiftConfig',
         component: () => import('@/views/admin/NightShiftConfig.vue'),
-        meta: { title: '修仙配置' },
+        meta: { title: '剧本修仙配置' },
       },
       {
         path: 'tiered-base-pay',

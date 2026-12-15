@@ -57,7 +57,7 @@
         <span>系统管理</span>
       </template>
       <el-menu-item index="/store-settings">门店设置</el-menu-item>
-      <el-menu-item index="/night-shift-config">修仙配置</el-menu-item>
+      <el-menu-item index="/night-shift-config">剧本修仙配置</el-menu-item>
       <el-menu-item index="/expenses">支出管理</el-menu-item>
       <el-menu-item index="/reports">数据报表</el-menu-item>
     </el-sub-menu>

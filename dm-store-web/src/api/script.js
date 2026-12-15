@@ -28,26 +28,28 @@ export function enableScript(id) {
   return request.put(`/scripts/${id}/enable`)
 }
 
-export function getNightShiftConfig() {
-  return request.get('/night-shift-configs')
+export function getNightShiftConfig(scriptId) {
+  return request.get(`/scripts/${scriptId}/night-shift-config`)
 }
 
-export function saveNightShiftConfig(data) {
-  return request.put('/night-shift-configs', data)
+export function saveNightShiftConfig(scriptId, data) {
+  return request.put(`/scripts/${scriptId}/night-shift-config`, data)
 }
 
-export function getNightShiftOverrides(params) {
-  return request.get('/night-shift-overrides', { params })
+export function getNightShiftOverrides(scriptId, params) {
+  return request.get(`/scripts/${scriptId}/night-shift-overrides`, { params })
 }
 
-export function createNightShiftOverride(data) {
-  return request.post('/night-shift-overrides', data)
+export function createNightShiftOverride(scriptId, data) {
+  return request.post(`/scripts/${scriptId}/night-shift-overrides`, data)
 }
 
-export function updateNightShiftOverride(id, data) {
-  return request.put(`/night-shift-overrides/${id}`, data)
+export function updateNightShiftOverride(scriptId, id, data) {
+  return request.put(`/scripts/${scriptId}/night-shift-overrides/${id}`, data)
 }
 
-export function deleteNightShiftOverride(id) {
-  return request.delete(`/night-shift-overrides/${id}`)
+export function deleteNightShiftOverride(scriptId, id, rowVersion) {
+  return request.delete(`/scripts/${scriptId}/night-shift-overrides/${id}`, {
+    params: { rowVersion },
+  })
 }

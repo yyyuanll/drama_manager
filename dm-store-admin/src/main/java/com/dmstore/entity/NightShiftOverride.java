@@ -15,6 +15,7 @@ public class NightShiftOverride {
     @TableId(type = IdType.ASSIGN_ID)
     private Long overrideId;
     private Long storeId;
+    private Long scriptId;
     private LocalDate overrideDate;
     private Integer overrideType;
     private Integer tier1Amount;

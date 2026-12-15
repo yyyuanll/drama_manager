@@ -20,9 +20,6 @@ public class ScriptResponse {
     private Integer leadCount;
     private Integer supportCount;
     private Integer cameoCount;
-    private String leadPay;
-    private String supportPay;
-    private String cameoPay;
     private String purchaseCost;
     private Boolean isExclusive;
     private String coverUrl;
@@ -30,6 +27,12 @@ public class ScriptResponse {
     private String author;
     private String description;
     private Integer status;
+    private Integer rowVersion;
+    private Integer characterCount;
+    private Integer nightEligibleCount;
+    private Boolean nightConfigured;
+    private Boolean schedulable;
+    private String unschedulableReason;
     private List<CharacterResponse> characters;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

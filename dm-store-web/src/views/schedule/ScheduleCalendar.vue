@@ -42,9 +42,11 @@
         >
           <div class="schedule-summary">
             <div class="schedule-info">
-              <el-tag type="primary">{{ item.startTime }} - {{ item.endTime }}</el-tag>
-              <span class="script-name">{{ item.scriptName }}</span>
-              <span v-if="item.leadDmName" class="dm-name">主角: {{ item.leadDmName }}</span>
+              <el-tag type="primary">
+                {{ item.startTime }} - {{ item.endDate && item.endDate !== item.scheduleDate ? '次日 ' : '' }}{{ item.endTime }}
+              </el-tag>
+              <span class="script-name">{{ item.scriptNameSnapshot || item.scriptName }}</span>
+              <span v-if="leadDmNames(item)" class="dm-name">主角: {{ leadDmNames(item) }}</span>
               <span v-if="item.roomName" class="room">
                 <el-tag size="small" effect="plain">{{ item.roomName }}</el-tag>
               </span>
@@ -75,17 +77,37 @@ import { getScheduleCalendar } from '@/api/schedule'
 const router = useRouter()
 
 const currentMonth = ref(dayjs().format('YYYY-MM'))
-const selectedDate = ref('')
+const selectedDate = ref(dayjs().format('YYYY-MM-DD'))
 const schedules = ref([])
 const loading = ref(false)
 
+function scheduleOccursOn(item, day) {
+  if (!day) return false
+  const start = dayjs(`${item.scheduleDate} ${item.startTime || '00:00:00'}`)
+  const end = dayjs(`${item.endDate || item.scheduleDate} ${item.endTime || '00:00:00'}`)
+  if (!start.isValid() || !end.isValid()) return false
+  const dayStart = dayjs(day).startOf('day')
+  const dayEnd = dayStart.add(1, 'day')
+  return start.isBefore(dayEnd) && end.isAfter(dayStart)
+}
+
+function leadDmNames(item) {
+  const names = []
+  for (const a of item.characterAssignments || []) {
+    if (a.roleType === 1 && a.dmName && !names.includes(a.dmName)) {
+      names.push(a.dmName)
+    }
+  }
+  return names.join('、')
+}
+
 const dailySchedules = computed(() => {
   if (!selectedDate.value) return []
-  return schedules.value.filter((s) => s.scheduleDate === selectedDate.value)
+  return schedules.value.filter((s) => scheduleOccursOn(s, selectedDate.value))
 })
 
 function scheduleCount(day) {
-  return schedules.value.filter((s) => s.scheduleDate === day).length
+  return schedules.value.filter((s) => scheduleOccursOn(s, day)).length
 }
 
 async function fetchSchedules() {

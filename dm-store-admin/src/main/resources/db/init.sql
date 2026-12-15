@@ -260,12 +260,9 @@ CREATE TABLE `script` (
     `duration_hours`    DECIMAL(3,1)        NOT NULL    COMMENT '预计时长（小时）',
     `player_min`        INT                 NOT NULL    COMMENT '最少人数',
     `player_max`        INT                 NOT NULL    COMMENT '最多人数',
-    `lead_count`        INT                 NOT NULL    DEFAULT 1 COMMENT '主DM人数',
-    `support_count`     INT                 NOT NULL    DEFAULT 0 COMMENT '副DM人数',
-    `cameo_count`       INT                 NOT NULL    DEFAULT 0 COMMENT '客串NPC人数',
-    `lead_pay`          INT                 NOT NULL    DEFAULT 0 COMMENT '主DM带本费（分）',
-    `support_pay`       INT                 NOT NULL    DEFAULT 0 COMMENT '副DM带本费（分）',
-    `cameo_pay`         INT                 NOT NULL    DEFAULT 0 COMMENT '客串NPC费用（分）',
+    `lead_count`        INT                 NOT NULL    DEFAULT 0 COMMENT '主角人数',
+    `support_count`     INT                 NOT NULL    DEFAULT 0 COMMENT '配角人数',
+    `cameo_count`       INT                 NOT NULL    DEFAULT 0 COMMENT '客串人数',
     `purchase_cost`     INT                 NOT NULL    DEFAULT 0 COMMENT '剧本采购成本（分）',
     `is_exclusive`      TINYINT             NOT NULL    DEFAULT 0 COMMENT '是否独家: 0否 1是',
     `cover_url`         VARCHAR(255)        DEFAULT NULL COMMENT '剧本封面图URL',
@@ -273,6 +270,7 @@ CREATE TABLE `script` (
     `author`            VARCHAR(100)        DEFAULT NULL COMMENT '作者',
     `description`       TEXT                DEFAULT NULL COMMENT '剧本介绍',
     `status`            TINYINT             NOT NULL    DEFAULT 1 COMMENT '状态: 1正常 2停用',
+    `row_version`       INT                 NOT NULL    DEFAULT 0 COMMENT '乐观锁版本号',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
@@ -285,28 +283,59 @@ CREATE TABLE `script` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='剧本主表';
 
 -- ============================================================
+-- 10.1 剧本角色表
+-- ============================================================
+CREATE TABLE `script_character` (
+    `character_id`      BIGINT UNSIGNED     NOT NULL    COMMENT '角色ID',
+    `script_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '所属剧本ID',
+    `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '所属门店ID',
+    `name`              VARCHAR(100)        NOT NULL    COMMENT '角色名称',
+    `role_type`         TINYINT             NOT NULL    COMMENT '1主角 2配角 3客串',
+    `sort_order`        INT                 NOT NULL    DEFAULT 0 COMMENT '排序',
+    `attrs`             TEXT                DEFAULT NULL COMMENT '扩展属性',
+    `role_pay_cents`    INT                 DEFAULT NULL COMMENT '角色每场工资（分），软删行可为NULL',
+    `night_eligible`    TINYINT             NOT NULL    DEFAULT 0 COMMENT '参与修仙补贴: 0否 1是',
+    `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
+    PRIMARY KEY (`character_id`),
+    KEY `idx_sc_script` (`store_id`, `script_id`, `deleted`, `sort_order`),
+    KEY `idx_deleted` (`deleted`),
+    CONSTRAINT `ck_sc_role_pay` CHECK ((`deleted` <> 0 OR `role_pay_cents` IS NOT NULL)
+        AND (`role_pay_cents` IS NULL OR `role_pay_cents` >= 0)),
+    CONSTRAINT `ck_sc_eligible` CHECK (`night_eligible` IN (0, 1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='剧本角色表';
+
+-- ============================================================
 -- 11. 修仙加收默认配置表
 -- ============================================================
 CREATE TABLE `night_shift_config` (
     `config_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '配置ID',
-    `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '所属门店ID（0表示系统默认配置）',
+    `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '所属门店ID',
+    `script_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '所属剧本ID',
     `tier1_start`       TIME                NOT NULL    COMMENT '第一时段开始',
     `tier1_end`         TIME                NOT NULL    COMMENT '第一时段结束',
-    `tier1_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第一时段加收金额（分）',
+    `tier1_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第一时段全场补贴金额（分）',
     `tier2_start`       TIME                NOT NULL    COMMENT '第二时段开始',
     `tier2_end`         TIME                NOT NULL    COMMENT '第二时段结束',
-    `tier2_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第二时段加收金额（分）',
+    `tier2_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第二时段全场补贴金额（分）',
     `tier3_start`       TIME                NOT NULL    COMMENT '第三时段开始',
     `tier3_end`         TIME                NOT NULL    COMMENT '第三时段结束',
-    `tier3_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第三时段加收金额（分）',
+    `tier3_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第三时段全场补贴金额（分）',
     `remark`            VARCHAR(255)        DEFAULT NULL COMMENT '备注',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
     PRIMARY KEY (`config_id`),
-    UNIQUE KEY `uk_store_id` (`store_id`),
-    KEY `idx_deleted` (`deleted`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='修仙加收默认配置表';
+    UNIQUE KEY `uk_store_script` (`store_id`, `script_id`),
+    KEY `idx_script_id` (`script_id`),
+    KEY `idx_deleted` (`deleted`),
+    CONSTRAINT `ck_nsc_amount` CHECK (`tier1_amount` >= 0 AND `tier2_amount` >= 0 AND `tier3_amount` >= 0),
+    CONSTRAINT `ck_nsc_times` CHECK (
+        TIME_TO_SEC(`tier1_start`) BETWEEN 0 AND 86399 AND TIME_TO_SEC(`tier1_end`) BETWEEN 0 AND 86399
+        AND TIME_TO_SEC(`tier2_start`) BETWEEN 0 AND 86399 AND TIME_TO_SEC(`tier2_end`) BETWEEN 0 AND 86399
+        AND TIME_TO_SEC(`tier3_start`) BETWEEN 0 AND 86399 AND TIME_TO_SEC(`tier3_end`) BETWEEN 0 AND 86399)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='剧本修仙规则表';
 
 -- ============================================================
 -- 11.1 阶梯式底薪配置表（按每月出场次数分档）
@@ -332,22 +361,26 @@ CREATE TABLE `tiered_base_pay_config` (
 CREATE TABLE `night_shift_override` (
     `override_id`       BIGINT UNSIGNED     NOT NULL    COMMENT '覆盖ID',
     `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '所属门店ID',
-    `override_date`     DATE                NOT NULL    COMMENT '覆盖日期',
+    `script_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '所属剧本ID',
+    `override_date`     DATE                NOT NULL    COMMENT '覆盖日期（开场日）',
     `override_type`     TINYINT             NOT NULL    COMMENT '覆盖类型: 1节假日加收 2店庆优惠 3自定义',
-    `tier1_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第一时段加收金额（分，-1表示不覆盖）',
-    `tier2_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第二时段加收金额（分，-1表示不覆盖）',
-    `tier3_amount`      INT                 NOT NULL    DEFAULT 0 COMMENT '第三时段加收金额（分，-1表示不覆盖）',
+    `tier1_amount`      INT                 DEFAULT NULL COMMENT '第一档金额（分），NULL取本剧本第一档',
+    `tier2_amount`      INT                 DEFAULT NULL COMMENT '第二档金额（分），NULL取本剧本第二档',
+    `tier3_amount`      INT                 DEFAULT NULL COMMENT '第三档金额（分），NULL取本剧本第三档',
     `description`       VARCHAR(255)        DEFAULT NULL COMMENT '说明',
     `created_by`        BIGINT UNSIGNED     NOT NULL    COMMENT '创建人ID',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
     PRIMARY KEY (`override_id`),
-    UNIQUE KEY `uk_store_date` (`store_id`, `override_date`),
-    KEY `idx_store_id` (`store_id`),
+    UNIQUE KEY `uk_script_date` (`store_id`, `script_id`, `override_date`),
     KEY `idx_override_date` (`override_date`),
-    KEY `idx_deleted` (`deleted`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='修仙加收特殊时段覆盖表';
+    KEY `idx_deleted` (`deleted`),
+    CONSTRAINT `ck_nso_amount` CHECK (
+        (`tier1_amount` IS NULL OR `tier1_amount` >= 0)
+        AND (`tier2_amount` IS NULL OR `tier2_amount` >= 0)
+        AND (`tier3_amount` IS NULL OR `tier3_amount` >= 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='剧本修仙特殊日期覆盖表';
 
 -- ============================================================
 -- 13. DM档案表
@@ -386,18 +419,24 @@ CREATE TABLE `dm_staff` (
 CREATE TABLE `dm_skill` (
     `skill_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '技能ID',
     `dm_id`             BIGINT UNSIGNED     NOT NULL    COMMENT 'DM ID',
-    `skill_type`        TINYINT             NOT NULL    COMMENT '技能类型: 1擅长剧本类型 2具体剧本',
-    `ref_id`            BIGINT UNSIGNED     DEFAULT NULL COMMENT '关联ID（skill_type=1时为剧本类型，skill_type=2时为script_id）',
+    `skill_type`        TINYINT             NOT NULL    COMMENT '技能类型: 1擅长剧本类型 2具体剧本 3具体角色',
+    `ref_id`            BIGINT UNSIGNED     DEFAULT NULL COMMENT '关联ID（skill_type=1时为剧本类型，skill_type=2/3时为script_id）',
     `ref_name`          VARCHAR(50)         NOT NULL    COMMENT '名称',
     `proficiency`       TINYINT             NOT NULL    DEFAULT 2 COMMENT '熟练度: 1初学 2熟悉 3精通 4专家',
+    `character_id`      BIGINT UNSIGNED     DEFAULT NULL COMMENT '角色ID(skill_type=3使用)',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
+    `active_target_id`  BIGINT UNSIGNED     GENERATED ALWAYS AS
+        (CASE WHEN `deleted` = 0 THEN IF(`skill_type` = 3, `character_id`, `ref_id`) ELSE NULL END) STORED,
     PRIMARY KEY (`skill_id`),
-    UNIQUE KEY `uk_dm_skill` (`dm_id`, `skill_type`, `ref_id`),
+    UNIQUE KEY `uk_dm_skill` (`dm_id`, `skill_type`, `active_target_id`),
     KEY `idx_dm_id` (`dm_id`),
     KEY `idx_skill_type` (`skill_type`),
-    KEY `idx_deleted` (`deleted`)
+    KEY `ix_dm_skill_candidate` (`character_id`, `skill_type`, `deleted`, `dm_id`),
+    KEY `idx_deleted` (`deleted`),
+    CONSTRAINT `ck_dm_skill` CHECK (`deleted` <> 0 OR `skill_type` <> 3
+        OR (`character_id` IS NOT NULL AND `ref_id` IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='DM技能矩阵表';
 
 -- ============================================================
@@ -413,7 +452,7 @@ CREATE TABLE `leave_record` (
     `start_time`        TIME                DEFAULT NULL COMMENT '开始时间（半天假使用）',
     `end_time`          TIME                DEFAULT NULL COMMENT '结束时间（半天假使用）',
     `reason`            VARCHAR(255)        DEFAULT NULL COMMENT '请假原因',
-    `status`            TINYINT             NOT NULL    DEFAULT 1 COMMENT '状态: 1待审批 2已通过 3已驳回 4已取消',
+    `status`            TINYINT             NOT NULL    DEFAULT 1 COMMENT '状态: 1生效 2已取消',
     `approved_by`       BIGINT UNSIGNED     DEFAULT NULL COMMENT '审批人ID',
     `approved_at`       DATETIME            DEFAULT NULL COMMENT '审批时间',
     `reject_reason`     VARCHAR(255)        DEFAULT NULL COMMENT '驳回原因',
@@ -435,19 +474,26 @@ CREATE TABLE `schedule` (
     `schedule_id`       BIGINT UNSIGNED     NOT NULL    COMMENT '排班ID',
     `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '门店ID',
     `script_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '剧本ID',
-    `schedule_date`     DATE                NOT NULL    COMMENT '排班日期',
+    `schedule_date`     DATE                NOT NULL    COMMENT '开场日期',
     `start_time`        TIME                NOT NULL    COMMENT '开始时间',
-    `end_time`          TIME                DEFAULT NULL COMMENT '预计结束时间',
+    `end_time`          TIME                NOT NULL    COMMENT '预计结束时间',
+    `end_date`          DATE                NOT NULL    COMMENT '预计结束日期',
+    `starts_at`         DATETIME            GENERATED ALWAYS AS (TIMESTAMP(`schedule_date`, `start_time`)) STORED COMMENT '开场时间',
+    `ends_at`           DATETIME            GENERATED ALWAYS AS (TIMESTAMP(`end_date`, `end_time`)) STORED COMMENT '预计结束时间',
+    `actual_end_at`     DATETIME            DEFAULT NULL COMMENT '实际结束时间',
     `player_count`      INT                 NOT NULL    COMMENT '玩家人数',
-    `lead_dm_id`        BIGINT UNSIGNED     NOT NULL    COMMENT '主DM ID',
-    `support_dm_ids`    VARCHAR(255)        DEFAULT NULL COMMENT '副DM ID列表（逗号分隔）',
-    `cameo_dm_ids`      VARCHAR(255)        DEFAULT NULL COMMENT '客串DM ID列表（逗号分隔）',
     `room_name`         VARCHAR(50)         DEFAULT NULL COMMENT '房间名称',
-    `is_night_shift`    TINYINT             NOT NULL    DEFAULT 0 COMMENT '是否修仙车: 0否 1是',
-    `night_extra`       INT                 NOT NULL    DEFAULT 0 COMMENT '修仙加收金额（分）',
-    `actual_end_time`   TIME                DEFAULT NULL COMMENT '实际结束时间',
+    `room_key`          VARCHAR(50)         GENERATED ALWAYS AS (NULLIF(LOWER(TRIM(`room_name`)), '')) STORED COMMENT '规范化房间键',
+    `script_name_snapshot` VARCHAR(100)     NOT NULL    COMMENT '剧本名称快照',
+    `night_rule_snapshot`  JSON            NOT NULL    COMMENT '修仙规则快照（三档时段与金额）',
+    `is_night_shift`    TINYINT             NOT NULL    DEFAULT 0 COMMENT '是否命中修仙时段: 0否 1是',
+    `night_tier`        TINYINT             DEFAULT NULL COMMENT '命中档位 1/2/3',
+    `night_pool_cents`  INT                 NOT NULL    DEFAULT 0 COMMENT '命中档位补贴总池（分）',
+    `night_recipient_count` INT             NOT NULL    DEFAULT 0 COMMENT '参与平分人数',
+    `night_extra`       INT                 NOT NULL    DEFAULT 0 COMMENT '实际可发补贴总额（分）',
     `status`            TINYINT             NOT NULL    DEFAULT 1 COMMENT '状态: 1草稿 2已发布 3执行中 4已完成 5已取消',
     `remark`            VARCHAR(255)        DEFAULT NULL COMMENT '备注',
+    `row_version`       INT                 NOT NULL    DEFAULT 0 COMMENT '乐观锁版本号',
     `created_by`        BIGINT UNSIGNED     NOT NULL    COMMENT '创建人ID',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -455,12 +501,62 @@ CREATE TABLE `schedule` (
     PRIMARY KEY (`schedule_id`),
     KEY `idx_store_id` (`store_id`),
     KEY `idx_script_id` (`script_id`),
-    KEY `idx_lead_dm_id` (`lead_dm_id`),
     KEY `idx_schedule_date` (`schedule_date`),
     KEY `idx_status` (`status`),
     KEY `idx_store_date` (`store_id`, `schedule_date`),
-    KEY `idx_deleted` (`deleted`)
+    KEY `ix_schedule_room` (`store_id`, `room_key`, `deleted`, `starts_at`, `ends_at`),
+    KEY `ix_schedule_pay` (`store_id`, `deleted`, `schedule_date`, `status`, `ends_at`),
+    KEY `idx_deleted` (`deleted`),
+    CONSTRAINT `ck_schedule_time` CHECK (`ends_at` > `starts_at`
+        AND (`actual_end_at` IS NULL OR `actual_end_at` > `starts_at`)),
+    CONSTRAINT `ck_schedule_pool` CHECK (`night_pool_cents` >= 0 AND `night_recipient_count` >= 0
+        AND `night_extra` >= 0 AND `night_extra` <= `night_pool_cents`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='排班计划表';
+
+-- ============================================================
+-- 16.1 排班角色分配表
+-- ============================================================
+CREATE TABLE `schedule_character_assignment` (
+    `assignment_id`     BIGINT UNSIGNED     NOT NULL    COMMENT '分配ID',
+    `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '门店ID',
+    `schedule_id`       BIGINT UNSIGNED     NOT NULL    COMMENT '排班ID',
+    `script_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '剧本ID',
+    `character_id`      BIGINT UNSIGNED     NOT NULL    COMMENT '角色ID',
+    `dm_id`             BIGINT UNSIGNED     NOT NULL    COMMENT 'DM ID',
+    `character_name_snapshot` VARCHAR(100)  NOT NULL    COMMENT '角色名快照',
+    `role_type_snapshot` TINYINT            NOT NULL    COMMENT '角色类型快照 1主角 2配角 3客串',
+    `pay_cents_snapshot` INT                NOT NULL    COMMENT '角色每场工资快照（分）',
+    `night_eligible_snapshot` TINYINT       NOT NULL    DEFAULT 0 COMMENT '参与修仙补贴快照',
+    `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP,
+    `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
+    `active_character_id` BIGINT UNSIGNED   GENERATED ALWAYS AS (IF(`deleted` = 0, `character_id`, NULL)) STORED,
+    PRIMARY KEY (`assignment_id`),
+    UNIQUE KEY `uk_assignment_character` (`schedule_id`, `active_character_id`),
+    KEY `ix_assignment_dm` (`store_id`, `dm_id`, `deleted`, `role_type_snapshot`, `schedule_id`),
+    KEY `ix_assignment_by_schedule` (`store_id`, `schedule_id`, `deleted`, `dm_id`),
+    KEY `idx_deleted` (`deleted`),
+    CONSTRAINT `ck_assignment` CHECK (`pay_cents_snapshot` >= 0 AND `role_type_snapshot` IN (1, 2, 3)
+        AND `night_eligible_snapshot` IN (0, 1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='排班角色分配表';
+
+-- ============================================================
+-- 16.2 排班实际结束时间核对日志表
+-- ============================================================
+CREATE TABLE `schedule_end_log` (
+    `log_id`                BIGINT UNSIGNED NOT NULL    COMMENT '日志ID',
+    `store_id`              BIGINT UNSIGNED NOT NULL    COMMENT '门店ID',
+    `schedule_id`           BIGINT UNSIGNED NOT NULL    COMMENT '排班ID',
+    `operator_id`           BIGINT UNSIGNED NOT NULL    COMMENT '操作人ID',
+    `old_actual_end`        DATETIME        DEFAULT NULL COMMENT '原实际结束时间',
+    `new_actual_end`        DATETIME        DEFAULT NULL COMMENT '新实际结束时间',
+    `old_extra`             INT             NOT NULL    DEFAULT 0 COMMENT '原补贴总额（分）',
+    `new_extra`             INT             NOT NULL    DEFAULT 0 COMMENT '新补贴总额（分）',
+    `reason`                VARCHAR(255)    NOT NULL    COMMENT '核对原因',
+    `created_at`            DATETIME        NOT NULL    DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`log_id`),
+    KEY `ix_end_log` (`store_id`, `schedule_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='排班实际结束时间核对日志表';
 
 -- ============================================================
 -- 17. 班次表
@@ -499,16 +595,17 @@ CREATE TABLE `payslip` (
     `store_id`              BIGINT UNSIGNED     NOT NULL    COMMENT '门店ID',
     `year_month`            VARCHAR(7)          NOT NULL    COMMENT '工资月份，格式 YYYY-MM',
     `work_days`             INT                 NOT NULL    DEFAULT 0 COMMENT '出勤天数',
-    `night_shift_count`     INT                 NOT NULL    DEFAULT 0 COMMENT '修仙班次次数',
-    `total_base_pay`        INT                 NOT NULL    DEFAULT 0 COMMENT '底薪合计（分）',
-    `total_lead_pay`        INT                 NOT NULL    DEFAULT 0 COMMENT '主DM带本费合计（分）',
-    `total_support_pay`     INT                 NOT NULL    DEFAULT 0 COMMENT '副DM带本费合计（分）',
-    `total_cameo_pay`       INT                 NOT NULL    DEFAULT 0 COMMENT '客串费合计（分）',
-    `total_night_extra`     INT                 NOT NULL    DEFAULT 0 COMMENT '修仙加收分成合计（分）',
-    `total_seniority_bonus` INT                 NOT NULL    DEFAULT 0 COMMENT '工龄奖金（分）',
-    `total_adjustment`      INT                 NOT NULL    DEFAULT 0 COMMENT '手动调整合计（分）',
-    `total_amount`          INT                 NOT NULL    DEFAULT 0 COMMENT '应发总金额（分）',
+    `session_count`         INT                 NOT NULL    DEFAULT 0 COMMENT '出场场次数',
+    `night_shift_count`     INT                 NOT NULL    DEFAULT 0 COMMENT '获得正补贴的修仙场次数',
+    `total_base_pay`        BIGINT              NOT NULL    DEFAULT 0 COMMENT '阶梯底薪（分）',
+    `total_role_pay`        BIGINT              NOT NULL    DEFAULT 0 COMMENT '角色工资合计（分）',
+    `total_night_extra`     BIGINT              NOT NULL    DEFAULT 0 COMMENT '修仙补贴分成合计（分）',
+    `total_seniority_bonus` BIGINT              NOT NULL    DEFAULT 0 COMMENT '工龄奖金（分）',
+    `total_adjustment`      BIGINT              NOT NULL    DEFAULT 0 COMMENT '手动调整合计（分）',
+    `total_amount`          BIGINT              NOT NULL    DEFAULT 0 COMMENT '应发总金额（分）',
     `status`                TINYINT             NOT NULL    DEFAULT 1 COMMENT '状态: 1草稿 2已确认 3已发放',
+    `calculated_at`         DATETIME            DEFAULT NULL COMMENT '最近一次计算截止时间',
+    `row_version`           INT                 NOT NULL    DEFAULT 0 COMMENT '乐观锁版本号',
     `confirmed_by`          BIGINT UNSIGNED     DEFAULT NULL COMMENT '确认人ID',
     `confirmed_at`          DATETIME            DEFAULT NULL COMMENT '确认时间',
     `paid_at`               DATETIME            DEFAULT NULL COMMENT '发放时间',
@@ -518,10 +615,7 @@ CREATE TABLE `payslip` (
     `deleted`               TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
     PRIMARY KEY (`payslip_id`),
     UNIQUE KEY `uk_dm_month` (`dm_id`, `year_month`),
-    KEY `idx_dm_id` (`dm_id`),
-    KEY `idx_store_id` (`store_id`),
-    KEY `idx_year_month` (`year_month`),
-    KEY `idx_status` (`status`),
+    KEY `ix_payslip_month` (`store_id`, `year_month`, `status`, `deleted`),
     KEY `idx_deleted` (`deleted`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='工资单表';
 
@@ -532,17 +626,39 @@ CREATE TABLE `payslip_detail` (
     `detail_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '明细ID',
     `payslip_id`        BIGINT UNSIGNED     NOT NULL    COMMENT '工资单ID',
     `schedule_id`       BIGINT UNSIGNED     DEFAULT NULL COMMENT '关联排班ID',
-    `detail_type`       TINYINT             NOT NULL    COMMENT '明细类型: 1主DM带本 2副DM带本 3客串 4修仙加成 5底薪 6工龄奖金 7其他',
+    `detail_type`       TINYINT             NOT NULL    COMMENT '明细类型: 1阶梯底薪 5修仙补贴 6工龄奖 8角色工资',
     `amount`            INT                 NOT NULL    DEFAULT 0 COMMENT '金额（分）',
+    `assignment_id`     BIGINT UNSIGNED     DEFAULT NULL COMMENT '角色分配ID',
+    `script_id`         BIGINT UNSIGNED     DEFAULT NULL COMMENT '剧本ID快照',
+    `character_id`      BIGINT UNSIGNED     DEFAULT NULL COMMENT '角色ID快照',
+    `character_name_snapshot` VARCHAR(100)  DEFAULT NULL COMMENT '角色名称快照',
+    `role_type_snapshot` TINYINT            DEFAULT NULL COMMENT '角色类型快照',
+    `script_name_snapshot` VARCHAR(100)    DEFAULT NULL COMMENT '剧本名称快照',
+    `starts_at_snapshot` DATETIME           DEFAULT NULL COMMENT '开场时间快照',
+    `ends_at_snapshot`  DATETIME            DEFAULT NULL COMMENT '预计结束时间快照',
+    `actual_end_at_snapshot` DATETIME       DEFAULT NULL COMMENT '实际结束时间快照',
+    `room_name_snapshot` VARCHAR(50)        DEFAULT NULL COMMENT '房间快照',
+    `night_tier_snapshot` TINYINT           DEFAULT NULL COMMENT '修仙档位快照',
+    `night_pool_snapshot` INT               DEFAULT NULL COMMENT '补贴总池快照（分）',
+    `recipient_count_snapshot` INT          DEFAULT NULL COMMENT '平分人数快照',
     `description`       VARCHAR(255)        DEFAULT NULL COMMENT '说明',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
+    `active_assignment_id` BIGINT UNSIGNED  GENERATED ALWAYS AS
+        (IF(`deleted` = 0 AND `detail_type` = 8, `assignment_id`, NULL)) STORED,
+    `active_night_schedule` BIGINT UNSIGNED GENERATED ALWAYS AS
+        (IF(`deleted` = 0 AND `detail_type` = 5, `schedule_id`, NULL)) STORED,
     PRIMARY KEY (`detail_id`),
+    UNIQUE KEY `uk_detail_role_line` (`active_assignment_id`),
+    UNIQUE KEY `uk_detail_night_line` (`payslip_id`, `active_night_schedule`),
     KEY `idx_payslip_id` (`payslip_id`),
     KEY `idx_schedule_id` (`schedule_id`),
     KEY `idx_detail_type` (`detail_type`),
-    KEY `idx_deleted` (`deleted`)
+    KEY `idx_deleted` (`deleted`),
+    CONSTRAINT `ck_payslip_detail` CHECK (`detail_type` IN (1, 5, 6, 8)
+        AND (`detail_type` <> 8 OR (`assignment_id` IS NOT NULL AND `character_id` IS NOT NULL AND `schedule_id` IS NOT NULL))
+        AND (`detail_type` <> 5 OR `schedule_id` IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='工资单明细表';
 
 -- ============================================================
@@ -595,11 +711,6 @@ VALUES
     (2, 0, 2, '白银会员', 50000, 9800, NULL, '累计消费满500元，享98折', NOW(), NOW(), 0),
     (3, 0, 3, '黄金会员', 200000, 9500, NULL, '累计消费满2000元，享95折', NOW(), NOW(), 0),
     (4, 0, 4, '钻石会员', 500000, 9000, NULL, '累计消费满5000元，享9折', NOW(), NOW(), 0);
-
--- 修仙加收默认配置
-INSERT INTO `night_shift_config` (`config_id`, `store_id`, `tier1_start`, `tier1_end`, `tier1_amount`, `tier2_start`, `tier2_end`, `tier2_amount`, `tier3_start`, `tier3_end`, `tier3_amount`, `remark`, `created_at`, `updated_at`, `deleted`)
-VALUES
-    (1, 0, '22:00:00', '23:59:59', 500, '00:00:00', '01:59:59', 1000, '02:00:00', '05:59:59', 1500, '系统默认修仙加收配置', NOW(), NOW(), 0);
 
 -- 默认门店
 INSERT INTO `store` (`store_id`, `store_name`, `address`, `contact_phone`, `business_hours`, `status`, `created_at`, `updated_at`, `deleted`)

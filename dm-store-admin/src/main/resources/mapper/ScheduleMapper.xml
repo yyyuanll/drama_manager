@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dmstore.mapper.ScheduleMapper">
+
+    <select id="lockById" resultType="com.dmstore.entity.Schedule">
+        SELECT * FROM `schedule`
+        WHERE store_id = #{storeId} AND schedule_id = #{scheduleId} AND deleted = 0
+        FOR UPDATE
+    </select>
+
+    <select id="selectMajorRoleConflicts" resultType="com.dmstore.dto.ConflictRow">
+        SELECT DISTINCT s.schedule_id, s.starts_at, s.ends_at, a.dm_id
+        FROM `schedule` s
+        JOIN schedule_character_assignment a
+          ON a.schedule_id = s.schedule_id AND a.store_id = s.store_id
+         AND a.script_id = s.script_id AND a.deleted = 0
+        WHERE s.store_id = #{storeId} AND s.deleted = 0 AND s.status IN (1, 2, 3, 4)
+          AND a.role_type_snapshot = 1
+          AND a.dm_id IN
+          <foreach collection="dmIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+          AND s.starts_at &lt; #{endsAt} AND s.ends_at &gt; #{startsAt}
+          <if test="excludeScheduleId != null">
+              AND s.schedule_id &lt;&gt; #{excludeScheduleId}
+          </if>
+    </select>
+
+    <select id="selectLeadConflictScheduleIds" resultType="com.dmstore.dto.ConflictRow">
+        SELECT DISTINCT s.schedule_id, s.starts_at, s.ends_at, a.dm_id
+        FROM `schedule` s
+        JOIN schedule_character_assignment a
+          ON a.schedule_id = s.schedule_id AND a.store_id = s.store_id
+         AND a.script_id = s.script_id AND a.deleted = 0
+        WHERE s.store_id = #{storeId} AND s.deleted = 0 AND s.status IN (1, 2, 3, 4)
+          AND a.role_type_snapshot = 1
+          AND a.dm_id IN
+          <foreach collection="dmIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+          AND s.starts_at &lt; #{endsAt} AND s.ends_at &gt; #{startsAt}
+          <if test="excludeScheduleId != null">
+              AND s.schedule_id &lt;&gt; #{excludeScheduleId}
+          </if>
+    </select>
+
+    <select id="selectRoomConflicts" resultType="com.dmstore.dto.ConflictRow">
+        SELECT schedule_id, starts_at, ends_at, room_name
+        FROM `schedule`
+        WHERE store_id = #{storeId} AND deleted = 0 AND status IN (1, 2, 3, 4)
+          AND room_key = #{roomKey}
+          AND starts_at &lt; #{endsAt} AND ends_at &gt; #{startsAt}
+          <if test="excludeScheduleId != null">
+              AND schedule_id &lt;&gt; #{excludeScheduleId}
+          </if>
+    </select>
+
+    <select id="selectFutureSchedulesByCharacterIds" resultType="com.dmstore.entity.Schedule">
+        SELECT DISTINCT s.*
+        FROM `schedule` s
+        JOIN schedule_character_assignment a
+          ON a.schedule_id = s.schedule_id AND a.store_id = s.store_id
+         AND a.script_id = s.script_id AND a.deleted = 0
+        WHERE s.store_id = #{storeId} AND s.deleted = 0 AND s.status &lt;&gt; 5
+          AND s.ends_at &gt; #{asOf}
+          AND a.character_id IN
+          <foreach collection="characterIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY s.starts_at
+    </select>
+
+    <select id="selectDueForPayroll" resultType="com.dmstore.entity.Schedule">
+        SELECT * FROM `schedule`
+        WHERE store_id = #{storeId} AND deleted = 0 AND status &lt;&gt; 5
+          AND schedule_date &gt;= #{monthStart} AND schedule_date &lt; #{nextMonthStart}
+          AND ends_at &lt;= #{asOf}
+        ORDER BY schedule_id
+    </select>
+
+    <select id="countUnfinishedAssignmentsForDm" resultType="int">
+        SELECT COUNT(DISTINCT s.schedule_id)
+        FROM `schedule` s
+        JOIN schedule_character_assignment a
+          ON a.schedule_id = s.schedule_id AND a.store_id = s.store_id
+         AND a.script_id = s.script_id AND a.deleted = 0
+        WHERE s.store_id = #{storeId} AND s.deleted = 0 AND s.status &lt;&gt; 5
+          AND s.schedule_date &gt;= #{monthStart} AND s.schedule_date &lt; #{nextMonthStart}
+          AND a.dm_id = #{dmId}
+          AND s.ends_at &gt; #{asOf}
+    </select>
+
+    <select id="selectActiveByDmOverlap" resultType="com.dmstore.entity.Schedule">
+        SELECT DISTINCT s.*
+        FROM `schedule` s
+        JOIN schedule_character_assignment a
+          ON a.schedule_id = s.schedule_id AND a.store_id = s.store_id
+         AND a.script_id = s.script_id AND a.deleted = 0
+        WHERE s.store_id = #{storeId} AND s.deleted = 0 AND s.status IN (1, 2, 3, 4)
+          AND a.dm_id = #{dmId}
+          AND s.starts_at &lt; #{endsAt} AND s.ends_at &gt; #{startsAt}
+        ORDER BY s.starts_at
+    </select>
+</mapper>

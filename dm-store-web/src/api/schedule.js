@@ -84,8 +84,20 @@ export function checkOut(id) {
   return request.put(`/shifts/${id}/check-out`)
 }
 
-export function getAvailableDms({ scriptId, scheduleDate, startTime, endTime, excludeScheduleId }) {
+export function cancelSchedule(id) {
+  return request.put(`/schedules/${id}/cancel`)
+}
+
+export function previewNight(data) {
+  return request.post('/schedules/night-preview', data)
+}
+
+export function updateActualEnd(id, data) {
+  return request.put(`/schedules/${id}/actual-end`, data)
+}
+
+export function getAvailableDms({ scriptId, scheduleDate, startTime, endDate, endTime, excludeScheduleId }) {
   return request.get('/schedules/characters/available-dms', {
-    params: { scriptId, scheduleDate, startTime, endTime, excludeScheduleId },
+    params: { scriptId, scheduleDate, startTime, endDate, endTime, excludeScheduleId },
   })
 }

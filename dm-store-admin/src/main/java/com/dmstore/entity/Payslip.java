@@ -19,16 +19,17 @@ public class Payslip {
     @TableField("`year_month`")
     private String yearMonth;
     private Integer workDays;
+    private Integer sessionCount;
     private Integer nightShiftCount;
-    private Integer totalBasePay;
-    private Integer totalLeadPay;
-    private Integer totalSupportPay;
-    private Integer totalCameoPay;
-    private Integer totalNightExtra;
-    private Integer totalSeniorityBonus;
-    private Integer totalAdjustment;
-    private Integer totalAmount;
+    private Long totalBasePay;
+    private Long totalRolePay;
+    private Long totalNightExtra;
+    private Long totalSeniorityBonus;
+    private Long totalAdjustment;
+    private Long totalAmount;
     private Integer status;
+    private LocalDateTime calculatedAt;
+    private Integer rowVersion;
     private Long confirmedBy;
     private LocalDateTime confirmedAt;
     private LocalDateTime paidAt;

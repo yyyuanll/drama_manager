@@ -79,9 +79,17 @@
             {{ row.playerMin }}-{{ row.playerMax }}人
           </template>
         </el-table-column>
-        <el-table-column label="领队费" width="120">
+        <el-table-column label="角色数 / 修仙角色" width="150">
           <template #default="{ row }">
-            {{ formatYuan(row.leadPay) }}
+            <span v-if="!row.characterCount" style="color: #e6a23c">待配置</span>
+            <span v-else>{{ row.characterCount }} / {{ row.nightEligibleCount ?? 0 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="可排班" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.schedulable ? 'success' : 'warning'" size="small">
+              {{ row.schedulable ? '是' : '否' }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="80">
@@ -136,7 +144,6 @@ import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import { getScripts, deleteScript, disableScript, enableScript } from '@/api/script'
 import { SCRIPT_TYPES, SCRIPT_STATUS } from '@/utils/constants'
-import { formatYuan } from '@/utils/money'
 import Pagination from '@/components/Pagination.vue'
 
 const router = useRouter()

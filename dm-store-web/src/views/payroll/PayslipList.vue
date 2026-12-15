@@ -47,22 +47,17 @@
 
     <el-card class="table-card">
       <el-table :data="list" v-loading="loading" @selection-change="handleSelectionChange" stripe>
-        <el-table-column type="selection" width="50" />
+        <el-table-column type="selection" width="50" :selectable="(row) => row.status === 1" />
         <el-table-column prop="dmName" label="DM姓名" min-width="100" />
         <el-table-column prop="yearMonth" label="月份" width="100" />
         <el-table-column prop="workDays" label="出勤天数" width="90" align="center" />
-        <el-table-column prop="nightShiftCount" label="修仙次数" width="90" align="center" />
-        <el-table-column label="基础工资" width="120" align="right">
+        <el-table-column prop="sessionCount" label="出场数" width="90" align="center" />
+        <el-table-column prop="nightShiftCount" label="修仙补贴场次" width="110" align="center" />
+        <el-table-column label="阶梯底薪" width="120" align="right">
           <template #default="{ row }">{{ yuan(row.totalBasePay) }}</template>
         </el-table-column>
-        <el-table-column label="主带工资" width="120" align="right">
-          <template #default="{ row }">{{ yuan(row.totalLeadPay) }}</template>
-        </el-table-column>
-        <el-table-column label="协助工资" width="120" align="right">
-          <template #default="{ row }">{{ yuan(row.totalSupportPay) }}</template>
-        </el-table-column>
-        <el-table-column label="客串工资" width="120" align="right">
-          <template #default="{ row }">{{ yuan(row.totalCameoPay) }}</template>
+        <el-table-column label="角色工资" width="120" align="right">
+          <template #default="{ row }">{{ yuan(row.totalRolePay) }}</template>
         </el-table-column>
         <el-table-column label="修仙补贴" width="120" align="right">
           <template #default="{ row }">{{ yuan(row.totalNightExtra) }}</template>
@@ -87,6 +82,7 @@
           <template #default="{ row }">
             <el-button type="primary" link size="small" @click="handleView(row.payslipId)">详情</el-button>
             <el-button
+              v-if="row.status === 1"
               type="warning"
               link
               size="small"
@@ -127,6 +123,7 @@ const page = ref(1)
 const size = ref(20)
 const filterMonth = ref('')
 const selectedIds = ref([])
+const selectedRows = ref([])
 const generateDmId = ref(null)
 const dmOptions = ref([])
 
@@ -182,8 +179,8 @@ async function handleGenerate() {
   }
   const dmId = generateDmId.value
   const tip = dmId
-    ? `确认为该DM（重新）生成 ${month} 的工资单吗？已有工资单将被覆盖重建。`
-    : `确认生成 ${month} 全店工资单吗？（已存在的DM将跳过）`
+    ? `确认为该DM重新生成 ${month} 的工资单吗？草稿将保留人工调整并刷新，非草稿工资单会被拦截。`
+    : `确认生成 ${month} 全店工资单吗？缺失草稿将新建，已有草稿保留人工调整刷新，已确认/已发放单将跳过。`
   try {
     await ElMessageBox.confirm(tip, '确认生成', { type: 'warning' })
   } catch {
@@ -193,8 +190,12 @@ async function handleGenerate() {
   try {
     const payload = { yearMonth: month }
     if (dmId) payload.dmId = dmId
-    await generatePayroll(payload)
-    ElMessage.success('工资单生成成功')
+    const res = await generatePayroll(payload)
+    if (!res || res.length === 0) {
+      ElMessage.info('无可处理项（数据无变化或均为非草稿单）')
+    } else {
+      ElMessage.success(`工资单处理完成（${res.length} 条）`)
+    }
     fetchList()
   } catch {
     // error handled by interceptor
@@ -206,7 +207,7 @@ async function handleGenerate() {
 async function handleRegenerate(row) {
   try {
     await ElMessageBox.confirm(
-      `确认为 ${row.dmName} 重新生成 ${row.yearMonth} 工资单吗？已有工资单将被覆盖重建。`,
+      `确认为 ${row.dmName} 重新生成 ${row.yearMonth} 工资单吗？草稿将保留人工调整并刷新。`,
       '重新生成',
       { type: 'warning' }
     )
@@ -254,6 +255,7 @@ async function handleMarkPaid(row) {
 }
 
 function handleSelectionChange(rows) {
+  selectedRows.value = rows
   selectedIds.value = rows.map((r) => r.payslipId)
 }
 
@@ -269,9 +271,14 @@ async function handleBatchConfirm() {
   }
   batchConfirming.value = true
   try {
-    await confirmPayroll({ payslipIds: selectedIds.value })
+    const versions = {}
+    for (const row of selectedRows.value) {
+      versions[row.payslipId] = row.rowVersion
+    }
+    await confirmPayroll({ payslipIds: selectedIds.value, versions })
     ElMessage.success('批量确认成功')
     selectedIds.value = []
+    selectedRows.value = []
     fetchList()
   } catch {
     // error handled in interceptor
