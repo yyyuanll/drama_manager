@@ -27,60 +27,21 @@
     <el-card v-loading="loading">
       <template #header>
         <div class="card-header">
-          <span>修仙时段与金额配置（每档金额为该档全场补贴总额，不是每人金额）</span>
+          <span>修仙档位与金额配置（每档金额为该档全场补贴总额，不是每人金额）</span>
           <el-tag v-if="selectedScriptId" size="small">剧本版本 v{{ rowVersion }}</el-tag>
         </div>
       </template>
       <el-alert
         v-if="selectedScriptId && !hasConfig"
-        title="该剧本尚未配置修仙规则，请填写三档后保存"
+        title="该剧本尚未配置修仙档位，请先配置第一档后保存"
         type="warning"
         :closable="false"
         show-icon
         style="margin-bottom: 12px"
       />
-      <el-form
-        ref="configFormRef"
-        :model="configForm"
-        label-width="110px"
-        :disabled="!selectedScriptId"
-        style="max-width: 900px"
-      >
-        <el-row :gutter="12" v-for="tier in 3" :key="tier" class="night-row">
-          <el-col :span="7">
-            <el-form-item :label="`第${tier}档开始`">
-              <el-time-picker
-                v-model="configForm[`tier${tier}Start`]"
-                format="HH:mm:ss"
-                value-format="HH:mm:ss"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-          <el-col :span="7">
-            <el-form-item label="结束">
-              <el-time-picker
-                v-model="configForm[`tier${tier}End`]"
-                format="HH:mm:ss"
-                value-format="HH:mm:ss"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="全场金额(元)">
-              <el-input-number
-                v-model="configForm[`tier${tier}Amount`]"
-                :min="0"
-                :precision="2"
-                :step="1"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-form-item label="规则备注">
-          <el-input v-model="configForm.remark" maxlength="255" :disabled="!selectedScriptId" />
+      <el-form label-width="110px" :disabled="!selectedScriptId" style="max-width: 900px">
+        <el-form-item label="修仙档位">
+          <NightTierEditor ref="tierEditorRef" v-model="tiers" />
         </el-form-item>
         <el-form-item>
           <el-button
@@ -89,7 +50,7 @@
             :disabled="!selectedScriptId"
             @click="handleSaveConfig"
           >
-            保存常规配置
+            保存修仙档位
           </el-button>
         </el-form-item>
       </el-form>
@@ -98,7 +59,7 @@
     <el-card v-loading="loadingOverrides">
       <template #header>
         <div class="card-header">
-          <span>特殊日期覆盖（按开场日生效，金额留空沿用本剧本平日价）</span>
+          <span>特殊日期覆盖（按开场日生效，未列档沿用该本基础价，0 元表示明确不发）</span>
           <div class="header-actions">
             <el-date-picker
               v-model="overrideMonth"
@@ -123,17 +84,20 @@
         </div>
       </template>
       <el-table :data="overrides" stripe>
-        <el-table-column prop="overrideDate" label="日期" width="130" />
-        <el-table-column label="类型" width="110">
-          <template #default="{ row }">{{ OVERRIDE_TYPES[row.overrideType] || '-' }}</template>
-        </el-table-column>
-        <el-table-column v-for="tier in 3" :key="tier" :label="`第${tier}档`" width="120" align="right">
+        <el-table-column prop="openDate" label="开场日期" width="140" />
+        <el-table-column label="覆盖内容" min-width="280">
           <template #default="{ row }">
-            <span v-if="row[`tier${tier}Amount`] == null" class="inherit-text">沿用平日</span>
-            <span v-else>{{ formatYuan(row[`tier${tier}Amount`]) }}</span>
+            <span v-if="(row.amounts || []).length === 0" class="inherit-text">无覆盖（全部沿用平日价）</span>
+            <el-tag
+              v-for="a in row.amounts"
+              :key="a.tierNo"
+              size="small"
+              style="margin-right: 6px"
+            >
+              第{{ a.tierNo }}档 {{ Number(a.amount) === 0 ? '¥0.00（不发）' : formatYuan(a.amount) }}
+            </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="description" label="说明" min-width="150" />
         <el-table-column label="操作" width="140" align="center" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link size="small" @click="handleEditOverride(row)">编辑</el-button>
@@ -144,40 +108,33 @@
       <el-empty v-if="overrides.length === 0" description="当月暂无特殊日期覆盖" :image-size="60" />
     </el-card>
 
-    <el-dialog v-model="showOverrideDialog" :title="overrideDialogTitle" width="560px" destroy-on-close>
+    <el-dialog v-model="showOverrideDialog" :title="editingOverrideDate ? '编辑特殊日期覆盖' : '新增特殊日期覆盖'" width="560px" destroy-on-close>
       <el-form ref="overrideFormRef" :model="overrideForm" :rules="overrideRules" label-width="100px">
-        <el-form-item label="日期" prop="overrideDate">
+        <el-form-item label="开场日期" prop="openDate">
           <el-date-picker
-            v-model="overrideForm.overrideDate"
+            v-model="overrideForm.openDate"
             type="date"
             placeholder="开场日期"
             value-format="YYYY-MM-DD"
+            :disabled="!!editingOverrideDate"
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="类型" prop="overrideType">
-          <el-select v-model="overrideForm.overrideType" style="width: 100%">
-            <el-option v-for="(label, value) in OVERRIDE_TYPES" :key="value" :label="label" :value="Number(value)" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-for="tier in 3" :key="tier" :label="`第${tier}档金额`">
+        <el-form-item v-for="t in enabledTiers" :key="t.tierNo" :label="`第${t.tierNo}档`">
           <div class="tier-override">
-            <el-radio-group v-model="overrideForm.tiers[tier].inherit">
+            <el-radio-group v-model="overrideForm.tiers[t.tierNo].inherit">
               <el-radio :value="true">沿用本剧本平日价</el-radio>
               <el-radio :value="false">自定义金额</el-radio>
             </el-radio-group>
             <el-input-number
-              v-if="!overrideForm.tiers[tier].inherit"
-              v-model="overrideForm.tiers[tier].amount"
+              v-if="!overrideForm.tiers[t.tierNo].inherit"
+              v-model="overrideForm.tiers[t.tierNo].amount"
               :min="0"
               :precision="2"
               :step="1"
               placeholder="0.00 表示明确不发"
             />
           </div>
-        </el-form-item>
-        <el-form-item label="说明">
-          <el-input v-model="overrideForm.description" maxlength="255" placeholder="如：跨年" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -189,79 +146,34 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
-import { getScripts, getScriptDetail, saveNightShiftConfig } from '@/api/script'
 import {
-  getNightShiftOverrides,
-  createNightShiftOverride,
-  updateNightShiftOverride,
-  deleteNightShiftOverride,
+  getScripts,
+  getScriptDetail,
+  saveNightShiftConfig,
+  getNightOverrides,
+  replaceNightOverride,
 } from '@/api/script'
 import { formatYuan, toYuanString } from '@/utils/money'
+import NightTierEditor from '@/components/NightTierEditor.vue'
 
 const route = useRoute()
-const OVERRIDE_TYPES = { 1: '节假日加收', 2: '店庆优惠', 3: '自定义' }
-
 const scriptOptions = ref([])
 const selectedScriptId = ref(null)
 const rowVersion = ref(0)
 const hasConfig = ref(false)
 const loading = ref(false)
 const saving = ref(false)
-const dirty = ref(false)
-const lastLoadedScriptId = ref(null)
+const tiers = ref([])
+const tierEditorRef = ref(null)
+
 let configToken = 0
 let overrideToken = 0
 
-function defaultConfigForm() {
-  return {
-    tier1Start: '22:00:00',
-    tier1End: '23:59:59',
-    tier1Amount: 5,
-    tier2Start: '00:00:00',
-    tier2End: '01:59:59',
-    tier2Amount: 10,
-    tier3Start: '02:00:00',
-    tier3End: '05:59:59',
-    tier3Amount: 15,
-    remark: '',
-  }
-}
-
-const configForm = reactive(defaultConfigForm())
-const configFormRef = ref(null)
-let baselineConfig = JSON.stringify(configForm)
-
-watch(
-  configForm,
-  () => {
-    dirty.value = JSON.stringify(configForm) !== baselineConfig
-  },
-  { deep: true }
-)
-
-function applyConfigForm(nc) {
-  const next = nc
-    ? {
-        tier1Start: nc.tier1Start,
-        tier1End: nc.tier1End,
-        tier1Amount: Number(nc.tier1Amount),
-        tier2Start: nc.tier2Start,
-        tier2End: nc.tier2End,
-        tier2Amount: Number(nc.tier2Amount),
-        tier3Start: nc.tier3Start,
-        tier3End: nc.tier3End,
-        tier3Amount: Number(nc.tier3Amount),
-        remark: nc.remark || '',
-      }
-    : defaultConfigForm()
-  Object.assign(configForm, next)
-  baselineConfig = JSON.stringify(configForm)
-  dirty.value = false
-}
+const enabledTiers = computed(() => tiers.value.filter((t) => t.tierNo))
 
 async function loadScripts() {
   try {
@@ -273,26 +185,11 @@ async function loadScripts() {
 }
 
 async function handleScriptChange(scriptId) {
+  selectedScriptId.value = scriptId
   if (!scriptId) {
-    selectedScriptId.value = null
     resetState()
     return
   }
-  if (dirty.value) {
-    try {
-      await ElMessageBox.confirm(
-        '当前剧本有未保存的修仙配置修改，切换剧本将丢弃这些修改，是否继续？',
-        '未保存确认',
-        { type: 'warning', confirmButtonText: '放弃并切换', cancelButtonText: '取消' }
-      )
-    } catch {
-      // 恢复原选择
-      selectedScriptId.value = lastLoadedScriptId.value
-      return
-    }
-  }
-  selectedScriptId.value = scriptId
-  lastLoadedScriptId.value = scriptId
   resetState()
   await Promise.all([fetchConfig(scriptId), fetchOverrides()])
 }
@@ -300,7 +197,7 @@ async function handleScriptChange(scriptId) {
 function resetState() {
   configToken++
   overrideToken++
-  applyConfigForm(null)
+  tiers.value = [{ tierNo: 1, dayOffset: 0, startTime: '', amount: null }]
   hasConfig.value = false
   rowVersion.value = 0
   overrides.value = []
@@ -314,11 +211,19 @@ async function fetchConfig(scriptId) {
     const detail = await getScriptDetail(scriptId)
     if (token !== configToken || selectedScriptId.value !== scriptId) return
     rowVersion.value = detail.rowVersion ?? 0
-    hasConfig.value = !!detail.nightConfig
-    applyConfigForm(detail.nightConfig)
+    const nc = detail.nightConfig
+    hasConfig.value = !!(nc && nc.tiers && nc.tiers.length)
+    tiers.value = (nc && nc.tiers && nc.tiers.length
+      ? nc.tiers.map((t) => ({
+          tierNo: t.tierNo,
+          dayOffset: t.dayOffset,
+          startTime: t.startTime,
+          amount: t.amount != null ? Number(t.amount) : null,
+        }))
+      : [{ tierNo: 1, dayOffset: 0, startTime: '', amount: null }])
   } catch {
     if (token === configToken) {
-      applyConfigForm(null)
+      tiers.value = [{ tierNo: 1, dayOffset: 0, startTime: '', amount: null }]
       hasConfig.value = false
     }
   } finally {
@@ -328,40 +233,30 @@ async function fetchConfig(scriptId) {
 
 async function handleSaveConfig() {
   if (!selectedScriptId.value) return
-  const nc = configForm
-  for (let t = 1; t <= 3; t++) {
-    if (!nc[`tier${t}Start`] || !nc[`tier${t}End`]) {
-      ElMessage.warning(`请填写第${t}档修仙时段`)
-      return
-    }
-    if (nc[`tier${t}Amount`] == null) {
-      ElMessage.warning(`请填写第${t}档金额`)
-      return
-    }
+  const check = tierEditorRef.value?.validate()
+  if (check && !check.valid) {
+    ElMessage.warning(check.message)
+    return
   }
   saving.value = true
   try {
     const resp = await saveNightShiftConfig(selectedScriptId.value, {
       rowVersion: rowVersion.value,
       nightConfig: {
-        tier1Start: nc.tier1Start,
-        tier1End: nc.tier1End,
-        tier1Amount: toYuanString(nc.tier1Amount),
-        tier2Start: nc.tier2Start,
-        tier2End: nc.tier2End,
-        tier2Amount: toYuanString(nc.tier2Amount),
-        tier3Start: nc.tier3Start,
-        tier3End: nc.tier3End,
-        tier3Amount: toYuanString(nc.tier3Amount),
-        remark: nc.remark || null,
+        tiers: tiers.value.map((t) => ({
+          tierNo: t.tierNo,
+          dayOffset: t.dayOffset,
+          startTime: t.startTime,
+          amount: toYuanString(t.amount),
+        })),
       },
     })
     rowVersion.value = resp.rowVersion
     hasConfig.value = true
-    applyConfigForm(resp)
-    ElMessage.success('修仙配置保存成功')
+    ElMessage.success('修仙档位保存成功')
+    await fetchOverrides()
   } catch {
-    // 版本过期等错误已由拦截器提示
+    // handled by interceptor
   } finally {
     saving.value = false
   }
@@ -381,7 +276,7 @@ async function fetchOverrides() {
   const token = ++overrideToken
   loadingOverrides.value = true
   try {
-    const res = await getNightShiftOverrides(scriptId, { yearMonth: overrideMonth.value })
+    const res = await getNightOverrides(scriptId, { yearMonth: overrideMonth.value })
     if (token !== overrideToken || selectedScriptId.value !== scriptId) return
     overrides.value = res?.overrides || []
     if (res?.rowVersion != null) rowVersion.value = res.rowVersion
@@ -395,60 +290,53 @@ async function fetchOverrides() {
 const showOverrideDialog = ref(false)
 const overrideSaving = ref(false)
 const overrideFormRef = ref(null)
-const editingOverrideId = ref(null)
-const overrideDialogTitle = computed(() =>
-  editingOverrideId.value ? '编辑特殊日期覆盖' : '新增特殊日期覆盖'
-)
+const editingOverrideDate = ref(null)
 
-function emptyOverrideForm() {
-  return {
-    overrideDate: '',
-    overrideType: 1,
-    description: '',
-    tiers: {
-      1: { inherit: true, amount: 0 },
-      2: { inherit: true, amount: 0 },
-      3: { inherit: true, amount: 0 },
-    },
+function emptyOverrideTiers() {
+  const map = {}
+  for (const t of enabledTiers.value) {
+    map[t.tierNo] = { inherit: true, amount: 0 }
   }
+  return map
 }
-const overrideForm = reactive(emptyOverrideForm())
+
+const overrideForm = reactive({ openDate: '', tiers: {} })
 const overrideRules = {
-  overrideDate: [{ required: true, message: '请选择日期', trigger: 'change' }],
-  overrideType: [{ required: true, message: '请选择类型', trigger: 'change' }],
+  openDate: [{ required: true, message: '请选择开场日期', trigger: 'change' }],
 }
 
 function handleAddOverride() {
   if (!selectedScriptId.value) return
-  editingOverrideId.value = null
-  Object.assign(overrideForm, emptyOverrideForm())
+  editingOverrideDate.value = null
+  overrideForm.openDate = ''
+  overrideForm.tiers = emptyOverrideTiers()
   showOverrideDialog.value = true
 }
 
 function handleEditOverride(row) {
-  editingOverrideId.value = row.overrideId
-  const tiers = {}
-  for (let t = 1; t <= 3; t++) {
-    const val = row[`tier${t}Amount`]
-    tiers[t] = { inherit: val == null, amount: val != null ? Number(val) : 0 }
+  editingOverrideDate.value = row.openDate
+  overrideForm.openDate = row.openDate
+  const map = emptyOverrideTiers()
+  for (const a of row.amounts || []) {
+    if (map[a.tierNo]) {
+      map[a.tierNo] = { inherit: false, amount: Number(a.amount) }
+    }
   }
-  Object.assign(overrideForm, {
-    overrideDate: row.overrideDate,
-    overrideType: row.overrideType || 1,
-    description: row.description || '',
-    tiers,
-  })
+  overrideForm.tiers = map
   showOverrideDialog.value = true
 }
 
 async function handleDeleteOverride(row) {
   try {
-    await ElMessageBox.confirm(`确认删除 ${row.overrideDate} 的覆盖配置？`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确认删除 ${row.openDate} 的覆盖配置？`, '删除确认', { type: 'warning' })
   } catch {
     return
   }
   try {
-    const res = await deleteNightShiftOverride(selectedScriptId.value, row.overrideId, rowVersion.value)
+    const res = await replaceNightOverride(selectedScriptId.value, row.openDate, {
+      rowVersion: rowVersion.value,
+      amounts: [],
+    })
     if (res?.rowVersion != null) rowVersion.value = res.rowVersion
     ElMessage.success('删除成功')
     fetchOverrides()
@@ -462,25 +350,19 @@ async function handleSaveOverride() {
   if (!valid) return
   overrideSaving.value = true
   try {
-    const tiers = overrideForm.tiers
-    const payload = {
+    const amounts = []
+    for (const t of enabledTiers.value) {
+      const cell = overrideForm.tiers[t.tierNo]
+      if (cell && !cell.inherit) {
+        amounts.push({ tierNo: t.tierNo, amount: toYuanString(cell.amount) })
+      }
+    }
+    const res = await replaceNightOverride(selectedScriptId.value, overrideForm.openDate, {
       rowVersion: rowVersion.value,
-      overrideDate: overrideForm.overrideDate,
-      overrideType: overrideForm.overrideType,
-      tier1Amount: tiers[1].inherit ? null : toYuanString(tiers[1].amount),
-      tier2Amount: tiers[2].inherit ? null : toYuanString(tiers[2].amount),
-      tier3Amount: tiers[3].inherit ? null : toYuanString(tiers[3].amount),
-      description: overrideForm.description || null,
-    }
-    let resp
-    if (editingOverrideId.value) {
-      resp = await updateNightShiftOverride(selectedScriptId.value, editingOverrideId.value, payload)
-      ElMessage.success('编辑成功')
-    } else {
-      resp = await createNightShiftOverride(selectedScriptId.value, payload)
-      ElMessage.success('新增成功')
-    }
-    if (resp?.rowVersion != null) rowVersion.value = resp.rowVersion
+      amounts,
+    })
+    if (res?.rowVersion != null) rowVersion.value = res.rowVersion
+    ElMessage.success(editingOverrideDate.value ? '编辑成功' : '新增成功')
     showOverrideDialog.value = false
     fetchOverrides()
   } catch {
@@ -495,7 +377,6 @@ onMounted(async () => {
   const queryId = route.query.scriptId
   if (queryId && scriptOptions.value.some((s) => String(s.scriptId) === String(queryId))) {
     selectedScriptId.value = scriptOptions.value.find((s) => String(s.scriptId) === String(queryId)).scriptId
-    lastLoadedScriptId.value = selectedScriptId.value
     await Promise.all([fetchConfig(selectedScriptId.value), fetchOverrides()])
   }
 })
@@ -524,9 +405,6 @@ onMounted(async () => {
   color: #909399;
   font-size: 13px;
   padding-left: 110px;
-}
-.night-row {
-  margin-bottom: 2px;
 }
 .inherit-text {
   color: #909399;

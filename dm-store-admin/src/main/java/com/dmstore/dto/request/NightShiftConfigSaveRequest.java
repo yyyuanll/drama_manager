@@ -10,7 +10,7 @@ public class NightShiftConfigSaveRequest {
     @NotNull(message = "剧本版本不能为空")
     private Integer rowVersion;
 
-    @NotNull(message = "修仙规则不能为空")
+    @NotNull(message = "修仙档位不能为空")
     @Valid
-    private NightShiftConfigRequest nightConfig;
+    private NightConfigRequest nightConfig;
 }

@@ -383,6 +383,43 @@ CREATE TABLE `night_shift_override` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='剧本修仙特殊日期覆盖表';
 
 -- ============================================================
+-- 12.1 修仙档位表（一行一档；组合主键）
+-- ============================================================
+CREATE TABLE `script_night_tier` (
+    `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '门店ID',
+    `script_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '剧本ID',
+    `tier_no`           TINYINT UNSIGNED    NOT NULL    COMMENT '档号 1~3',
+    `day_offset`        TINYINT UNSIGNED    NOT NULL    COMMENT '0开场当日 1开场次日',
+    `start_time`        TIME                NOT NULL    COMMENT '起算时间',
+    `amount_cents`      INT                 NOT NULL    COMMENT '该档全场补贴金额（分）',
+    `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`store_id`, `script_id`, `tier_no`),
+    UNIQUE KEY `uk_nt_start` (`store_id`, `script_id`, `day_offset`, `start_time`),
+    CONSTRAINT `ck_nt_no` CHECK (`tier_no` BETWEEN 1 AND 3),
+    CONSTRAINT `ck_nt_offset` CHECK (`day_offset` IN (0, 1)),
+    CONSTRAINT `ck_nt_time` CHECK (TIME_TO_SEC(`start_time`) BETWEEN 0 AND 86399),
+    CONSTRAINT `ck_nt_amount` CHECK (`amount_cents` >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='剧本修仙档位表';
+
+-- ============================================================
+-- 12.2 修仙特殊日期覆盖表（一行一档；不存在行即沿用基础价）
+-- ============================================================
+CREATE TABLE `script_night_override` (
+    `store_id`          BIGINT UNSIGNED     NOT NULL    COMMENT '门店ID',
+    `script_id`         BIGINT UNSIGNED     NOT NULL    COMMENT '剧本ID',
+    `open_date`         DATE                NOT NULL    COMMENT '开场日期',
+    `tier_no`           TINYINT UNSIGNED    NOT NULL    COMMENT '档号',
+    `amount_cents`      INT                 NOT NULL    COMMENT '覆盖金额（分），0表示明确不发',
+    `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`store_id`, `script_id`, `open_date`, `tier_no`),
+    KEY `ix_no_tier` (`store_id`, `script_id`, `tier_no`),
+    CONSTRAINT `fk_no_tier` FOREIGN KEY (`store_id`, `script_id`, `tier_no`)
+        REFERENCES `script_night_tier` (`store_id`, `script_id`, `tier_no`) ON DELETE RESTRICT,
+    CONSTRAINT `ck_no_amount` CHECK (`amount_cents` >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='剧本修仙特殊日期覆盖表';
+
+-- ============================================================
 -- 13. DM档案表
 -- ============================================================
 CREATE TABLE `dm_staff` (
@@ -403,6 +440,7 @@ CREATE TABLE `dm_staff` (
     `status`            TINYINT             NOT NULL    DEFAULT 1 COMMENT '状态: 1在职 2休假中 3已离职',
     `joined_at`         DATE                NOT NULL    COMMENT '入职日期',
     `left_at`           DATE                DEFAULT NULL COMMENT '离职日期',
+    `row_version`       INT                 NOT NULL    DEFAULT 0 COMMENT '乐观锁版本号',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`           TINYINT             NOT NULL    DEFAULT 0 COMMENT '软删除',
@@ -421,7 +459,7 @@ CREATE TABLE `dm_skill` (
     `dm_id`             BIGINT UNSIGNED     NOT NULL    COMMENT 'DM ID',
     `skill_type`        TINYINT             NOT NULL    COMMENT '技能类型: 1擅长剧本类型 2具体剧本 3具体角色',
     `ref_id`            BIGINT UNSIGNED     DEFAULT NULL COMMENT '关联ID（skill_type=1时为剧本类型，skill_type=2/3时为script_id）',
-    `ref_name`          VARCHAR(50)         NOT NULL    COMMENT '名称',
+    `ref_name`          VARCHAR(100)        NOT NULL    COMMENT '名称',
     `proficiency`       TINYINT             NOT NULL    DEFAULT 2 COMMENT '熟练度: 1初学 2熟悉 3精通 4专家',
     `character_id`      BIGINT UNSIGNED     DEFAULT NULL COMMENT '角色ID(skill_type=3使用)',
     `created_at`        DATETIME            NOT NULL    DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

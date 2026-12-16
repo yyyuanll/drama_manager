@@ -3,7 +3,7 @@ package com.dmstore.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.dmstore.dto.NightRuleRow;
+import com.dmstore.dto.NightTierRow;
 import com.dmstore.dto.request.ActualEndRequest;
 import com.dmstore.dto.request.CharacterAssignmentItem;
 import com.dmstore.dto.request.NightPreviewRequest;
@@ -15,7 +15,6 @@ import com.dmstore.dto.response.ScheduleResponse;
 import com.dmstore.entity.DmSkill;
 import com.dmstore.entity.DmStaff;
 import com.dmstore.entity.LeaveRecord;
-import com.dmstore.entity.NightShiftConfig;
 import com.dmstore.entity.Payslip;
 import com.dmstore.entity.Schedule;
 import com.dmstore.entity.ScheduleCharacterAssignment;
@@ -31,20 +30,20 @@ import com.dmstore.exception.ErrorCode;
 import com.dmstore.mapper.DmSkillMapper;
 import com.dmstore.mapper.DmStaffMapper;
 import com.dmstore.mapper.LeaveRecordMapper;
-import com.dmstore.mapper.NightShiftConfigMapper;
-import com.dmstore.mapper.NightShiftOverrideMapper;
 import com.dmstore.mapper.PayslipMapper;
 import com.dmstore.mapper.ScheduleCharacterAssignmentMapper;
 import com.dmstore.mapper.ScheduleEndLogMapper;
 import com.dmstore.mapper.ScheduleMapper;
 import com.dmstore.mapper.ScriptCharacterMapper;
 import com.dmstore.mapper.ScriptMapper;
+import com.dmstore.mapper.ScriptNightTierMapper;
 import com.dmstore.mapper.SeatLockRecordMapper;
 import com.dmstore.mapper.StoreMapper;
 import com.dmstore.service.PayrollService;
 import com.dmstore.service.ScheduleService;
 import com.dmstore.service.support.NightAllowanceCalculator;
 import com.dmstore.service.support.NightRuleSnapshot;
+import com.dmstore.service.support.NightTierCalculator;
 import com.dmstore.util.MoneyUtil;
 import com.dmstore.util.SecurityUtil;
 import com.dmstore.util.SnowflakeIdUtil;
@@ -89,13 +88,13 @@ public class ScheduleServiceImpl implements ScheduleService {
     private final ScriptCharacterMapper scriptCharacterMapper;
     private final LeaveRecordMapper leaveRecordMapper;
     private final DmSkillMapper dmSkillMapper;
-    private final NightShiftConfigMapper nightShiftConfigMapper;
-    private final NightShiftOverrideMapper nightShiftOverrideMapper;
+    private final ScriptNightTierMapper scriptNightTierMapper;
     private final SeatLockRecordMapper seatLockRecordMapper;
     private final StoreMapper storeMapper;
     private final PayslipMapper payslipMapper;
     private final PayrollService payrollService;
     private final NightAllowanceCalculator calculator;
+    private final NightTierCalculator nightTierCalculator;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
     private final Clock clock;
@@ -471,35 +470,41 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "结束时间必须晚于开始时间");
         }
 
-        List<DmStaff> storeDms = dmStaffMapper.selectList(new LambdaQueryWrapper<DmStaff>()
+        // 在职且入职不晚于开场日、未离职（或离职日晚于开场日）的 DM
+        List<DmStaff> activeDms = dmStaffMapper.selectList(new LambdaQueryWrapper<DmStaff>()
                 .eq(DmStaff::getStoreId, storeId)
+                .eq(DmStaff::getStatus, 1)
+                .le(DmStaff::getJoinedAt, scheduleDate)
+                .and(w -> w.isNull(DmStaff::getLeftAt).or().ge(DmStaff::getLeftAt, scheduleDate))
+                .orderByAsc(DmStaff::getName)
                 .orderByAsc(DmStaff::getDmId));
-        Map<Long, DmStaff> allDmMap = storeDms.stream()
+        Map<Long, DmStaff> activeDmMap = activeDms.stream()
                 .collect(Collectors.toMap(DmStaff::getDmId, d -> d, (a, b) -> a));
-        Set<Long> allDmIds = allDmMap.keySet();
+        Set<Long> activeDmIds = activeDmMap.keySet();
 
-        // 角色技能（仅本店 DM 的有效类型 3 技能）
+        // 本剧本全部有效类型 3 角色技能（按角色 -> DM -> 熟练度）
         List<Long> charIds = chars.stream().map(ScriptCharacter::getCharacterId).collect(Collectors.toList());
         Map<Long, Map<Long, Integer>> skillMap = new HashMap<>();
-        if (!allDmIds.isEmpty()) {
+        if (!activeDmIds.isEmpty()) {
             List<DmSkill> skills = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
                     .eq(DmSkill::getSkillType, 3)
+                    .eq(DmSkill::getRefId, scriptId)
                     .in(DmSkill::getCharacterId, charIds));
             for (DmSkill s : skills) {
-                if (s.getDmId() != null && allDmIds.contains(s.getDmId()) && s.getCharacterId() != null) {
+                if (s.getDmId() != null && activeDmIds.contains(s.getDmId()) && s.getCharacterId() != null) {
                     skillMap.computeIfAbsent(s.getCharacterId(), k -> new HashMap<>())
                             .putIfAbsent(s.getDmId(), s.getProficiency());
                 }
             }
         }
 
-        // 请假
+        // 请假（半开区间精确判定）
         Set<Long> onLeaveDmIds = new HashSet<>();
-        if (!allDmIds.isEmpty()) {
+        if (!activeDmIds.isEmpty()) {
             List<LeaveRecord> leaves = leaveRecordMapper.selectList(new LambdaQueryWrapper<LeaveRecord>()
                     .eq(LeaveRecord::getStoreId, storeId)
                     .eq(LeaveRecord::getStatus, LeaveStatusEnum.ACTIVE.getCode())
-                    .in(LeaveRecord::getDmId, allDmIds)
+                    .in(LeaveRecord::getDmId, activeDmIds)
                     .le(LeaveRecord::getStartDate, endsAt.toLocalDate())
                     .ge(LeaveRecord::getEndDate, startsAt.toLocalDate()));
             for (LeaveRecord lv : leaves) {
@@ -511,12 +516,9 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         // 跨场主角冲突（批量一次查询）
         Set<Long> conflictDmIds = new HashSet<>();
-        List<Long> activeDmIds = storeDms.stream()
-                .filter(d -> Objects.equals(d.getStatus(), 1))
-                .map(DmStaff::getDmId).collect(Collectors.toList());
         if (!activeDmIds.isEmpty()) {
             List<com.dmstore.dto.ConflictRow> conflicts = scheduleMapper.selectLeadConflictScheduleIds(
-                    storeId, activeDmIds, startsAt, endsAt, excludeScheduleId);
+                    storeId, new ArrayList<>(activeDmIds), startsAt, endsAt, excludeScheduleId);
             for (com.dmstore.dto.ConflictRow row : conflicts) {
                 if (row.getDmId() != null) {
                     conflictDmIds.add(row.getDmId());
@@ -533,31 +535,56 @@ public class ScheduleServiceImpl implements ScheduleService {
             resp.setRolePay(ch.getRolePayCents() != null ? MoneyUtil.centsToYuanStr(ch.getRolePayCents()) : null);
             resp.setNightEligible(Boolean.TRUE.equals(ch.getNightEligible()));
 
-            boolean isLead = Objects.equals(ch.getRoleType(), 1);
-            Map<Long, Integer> charSkills = skillMap.getOrDefault(ch.getCharacterId(), Collections.emptyMap());
-            boolean skillConfigured = isLead && !charSkills.isEmpty();
-
-            List<AvailableDmResponse> candidates = new ArrayList<>();
-            for (DmStaff dm : storeDms) {
-                AvailableDmResponse ad = new AvailableDmResponse();
-                ad.setDmId(dm.getDmId());
-                ad.setDmName(dm.getName());
-                ad.setProficiency(charSkills.get(dm.getDmId()));
-                if (!Objects.equals(dm.getStatus(), 1)) {
-                    ad.addReason("INACTIVE");
+            if (Objects.equals(ch.getRoleType(), 1)) {
+                Map<Long, Integer> charSkills = skillMap.getOrDefault(ch.getCharacterId(), Collections.emptyMap());
+                if (charSkills.isEmpty()) {
+                    resp.setReasonCode("NO_SKILL");
+                    resp.setAvailableDms(Collections.emptyList());
+                } else {
+                    List<Long> sorted = charSkills.keySet().stream()
+                            .filter(dmId -> !onLeaveDmIds.contains(dmId) && !conflictDmIds.contains(dmId))
+                            .sorted((a, b) -> {
+                                int cmp = Integer.compare(
+                                        charSkills.getOrDefault(b, 0), charSkills.getOrDefault(a, 0));
+                                if (cmp != 0) return cmp;
+                                cmp = activeDmMap.get(a).getName().compareTo(activeDmMap.get(b).getName());
+                                if (cmp != 0) return cmp;
+                                return Long.compare(a, b);
+                            })
+                            .collect(Collectors.toList());
+                    List<AvailableDmResponse> candidates = new ArrayList<>();
+                    for (Long dmId : sorted) {
+                        AvailableDmResponse ad = new AvailableDmResponse();
+                        ad.setDmId(dmId);
+                        ad.setDmName(activeDmMap.get(dmId).getName());
+                        ad.setProficiency(charSkills.get(dmId));
+                        candidates.add(ad);
+                    }
+                    if (candidates.isEmpty()) {
+                        resp.setReasonCode("NO_AVAILABLE_DM");
+                    }
+                    resp.setAvailableDms(candidates);
                 }
-                if (onLeaveDmIds.contains(dm.getDmId())) {
-                    ad.addReason("ON_LEAVE");
+            } else {
+                List<AvailableDmResponse> candidates = activeDms.stream()
+                        .filter(d -> !onLeaveDmIds.contains(d.getDmId()))
+                        .sorted((a, b) -> {
+                            int cmp = a.getName().compareTo(b.getName());
+                            if (cmp != 0) return cmp;
+                            return Long.compare(a.getDmId(), b.getDmId());
+                        })
+                        .map(d -> {
+                            AvailableDmResponse ad = new AvailableDmResponse();
+                            ad.setDmId(d.getDmId());
+                            ad.setDmName(d.getName());
+                            return ad;
+                        })
+                        .collect(Collectors.toList());
+                if (candidates.isEmpty()) {
+                    resp.setReasonCode("NO_AVAILABLE_DM");
                 }
-                if (skillConfigured && !charSkills.containsKey(dm.getDmId())) {
-                    ad.addReason("SKILL");
-                }
-                if (isLead && conflictDmIds.contains(dm.getDmId())) {
-                    ad.addReason("MAJOR_CONFLICT");
-                }
-                candidates.add(ad);
+                resp.setAvailableDms(candidates);
             }
-            resp.setAvailableDms(candidates);
             result.add(resp);
         }
         return result;
@@ -782,11 +809,11 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     private NightRuleSnapshot resolveEffectiveSnapshot(Long storeId, Script script, LocalDate openDate) {
-        NightRuleRow row = nightShiftConfigMapper.selectEffectiveRule(storeId, script.getScriptId(), openDate);
-        if (row == null) {
+        List<NightTierRow> rows = scriptNightTierMapper.selectEffectiveTiers(storeId, script.getScriptId(), openDate);
+        if (rows == null || rows.isEmpty()) {
             throw new BusinessException(ErrorCode.NIGHT_RULE_NOT_CONFIGURED);
         }
-        return calculator.buildSnapshot(row, script.getRowVersion().longValue(), openDate);
+        return nightTierCalculator.buildSnapshot(rows, script.getScriptId(), script.getRowVersion().longValue(), openDate);
     }
 
     private Validated validateRequest(ScheduleCreateRequest request, Long storeId, Script script,
@@ -863,7 +890,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                         name + " 在 " + lv.getStartDate() + " 已请假，与排班时段冲突");
             }
         }
-        // 主角技能校验（仅主角；角色已配置本店技能时要求匹配）
+        // 主角技能校验（严格：必须精确到角色，无技能不放行，不回退全员）
         Set<Long> leadCharIds = new HashSet<>();
         Set<Long> majorDmIds = new TreeSet<>();
         for (CharacterAssignmentItem item : items) {
@@ -873,41 +900,40 @@ public class ScheduleServiceImpl implements ScheduleService {
                 majorDmIds.add(item.getDmId());
             }
         }
+        Map<Long, Set<Long>> skilledByChar = new HashMap<>();
         if (!leadCharIds.isEmpty()) {
             List<DmSkill> skills = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
                     .eq(DmSkill::getSkillType, 3)
+                    .eq(DmSkill::getRefId, script.getScriptId())
                     .in(DmSkill::getCharacterId, leadCharIds));
-            if (!skills.isEmpty()) {
-                Set<Long> skillDmIds = skills.stream().map(DmSkill::getDmId).filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-                Set<Long> storeSkillDmIds = new HashSet<>();
-                if (!skillDmIds.isEmpty()) {
-                    for (DmStaff d : dmStaffMapper.selectBatchIds(skillDmIds)) {
-                        if (Objects.equals(d.getStoreId(), storeId)) {
-                            storeSkillDmIds.add(d.getDmId());
-                        }
+            Set<Long> skillDmIds = skills.stream().map(DmSkill::getDmId).filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            Set<Long> storeSkillDmIds = new HashSet<>();
+            if (!skillDmIds.isEmpty()) {
+                for (DmStaff d : dmStaffMapper.selectBatchIds(skillDmIds)) {
+                    if (Objects.equals(d.getStoreId(), storeId)) {
+                        storeSkillDmIds.add(d.getDmId());
                     }
                 }
-                Map<Long, Set<Long>> skilledByChar = new HashMap<>();
-                for (DmSkill s : skills) {
-                    if (s.getCharacterId() != null && storeSkillDmIds.contains(s.getDmId())) {
-                        skilledByChar.computeIfAbsent(s.getCharacterId(), k -> new HashSet<>())
-                                .add(s.getDmId());
-                    }
+            }
+            for (DmSkill s : skills) {
+                if (s.getCharacterId() != null && storeSkillDmIds.contains(s.getDmId())) {
+                    skilledByChar.computeIfAbsent(s.getCharacterId(), k -> new HashSet<>())
+                            .add(s.getDmId());
                 }
-                for (CharacterAssignmentItem item : items) {
-                    ScriptCharacter sc = charMap.get(item.getCharacterId());
-                    if (!Objects.equals(sc.getRoleType(), 1)) {
-                        continue;
-                    }
-                    Set<Long> skilled = skilledByChar.get(item.getCharacterId());
-                    if (skilled != null && !skilled.isEmpty() && !skilled.contains(item.getDmId())) {
-                        DmStaff dm = dmMap.get(item.getDmId());
-                        String name = dm != null ? dm.getName() : "DM" + item.getDmId();
-                        throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
-                                name + " 不具备角色「" + sc.getName() + "」的技能");
-                    }
-                }
+            }
+        }
+        for (CharacterAssignmentItem item : items) {
+            ScriptCharacter sc = charMap.get(item.getCharacterId());
+            if (!Objects.equals(sc.getRoleType(), 1)) {
+                continue;
+            }
+            Set<Long> skilled = skilledByChar.get(item.getCharacterId());
+            if (skilled == null || !skilled.contains(item.getDmId())) {
+                DmStaff dm = dmMap.get(item.getDmId());
+                String name = dm != null ? dm.getName() : "DM" + item.getDmId();
+                throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
+                        name + " 不具备角色「" + sc.getName() + "」的技能");
             }
         }
         // 跨场主角冲突（同场多角不判撞档）
@@ -990,8 +1016,8 @@ public class ScheduleServiceImpl implements ScheduleService {
             calc.shares = Collections.emptyMap();
             return calc;
         }
-        calc.tier = calculator.matchTier(snapshot, effectiveEnd.toLocalTime());
-        calc.pool = calc.tier != null ? calculator.feeForTier(snapshot, calc.tier) : 0;
+        calc.tier = nightTierCalculator.matchTier(snapshot, effectiveEnd);
+        calc.pool = calc.tier != null ? nightTierCalculator.effectiveCents(snapshot, calc.tier) : 0;
         Set<Long> eligible = calc.tier != null ? eligibleDmIds : Collections.emptySet();
         calc.recipientCount = calc.tier != null ? eligible.size() : 0;
         calc.shares = calculator.distribute(calc.pool, eligible);

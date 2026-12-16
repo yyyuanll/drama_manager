@@ -1,7 +1,7 @@
 package com.dmstore.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
-import com.dmstore.dto.NightRuleRow;
+import com.dmstore.dto.NightTierRow;
 import com.dmstore.dto.request.CharacterAssignmentItem;
 import com.dmstore.dto.request.ScheduleCreateRequest;
 import com.dmstore.dto.response.CharacterAvailableDmsResponse;
@@ -19,18 +19,18 @@ import com.dmstore.exception.ErrorCode;
 import com.dmstore.mapper.DmSkillMapper;
 import com.dmstore.mapper.DmStaffMapper;
 import com.dmstore.mapper.LeaveRecordMapper;
-import com.dmstore.mapper.NightShiftConfigMapper;
-import com.dmstore.mapper.NightShiftOverrideMapper;
 import com.dmstore.mapper.PayslipMapper;
 import com.dmstore.mapper.ScheduleCharacterAssignmentMapper;
 import com.dmstore.mapper.ScheduleEndLogMapper;
 import com.dmstore.mapper.ScheduleMapper;
 import com.dmstore.mapper.ScriptCharacterMapper;
 import com.dmstore.mapper.ScriptMapper;
+import com.dmstore.mapper.ScriptNightTierMapper;
 import com.dmstore.mapper.SeatLockRecordMapper;
 import com.dmstore.mapper.StoreMapper;
 import com.dmstore.service.PayrollService;
 import com.dmstore.service.support.NightAllowanceCalculator;
+import com.dmstore.service.support.NightTierCalculator;
 import com.dmstore.util.SecurityUtil;
 import com.dmstore.util.SnowflakeIdUtil;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,8 +74,7 @@ class ScheduleServiceImplTest {
     @Mock private ScriptCharacterMapper scriptCharacterMapper;
     @Mock private LeaveRecordMapper leaveRecordMapper;
     @Mock private DmSkillMapper dmSkillMapper;
-    @Mock private NightShiftConfigMapper nightShiftConfigMapper;
-    @Mock private NightShiftOverrideMapper nightShiftOverrideMapper;
+    @Mock private ScriptNightTierMapper scriptNightTierMapper;
     @Mock private SeatLockRecordMapper seatLockRecordMapper;
     @Mock private StoreMapper storeMapper;
     @Mock private PayslipMapper payslipMapper;
@@ -85,6 +84,7 @@ class ScheduleServiceImplTest {
 
     private ScheduleServiceImpl scheduleService;
     private final NightAllowanceCalculator calculator = new NightAllowanceCalculator();
+    private final NightTierCalculator nightTierCalculator = new NightTierCalculator();
     private final Map<Long, Schedule> storedSchedules = new HashMap<>();
     private final List<ScheduleCharacterAssignment> storedAssignments = new ArrayList<>();
     private final AtomicLong idSeq = new AtomicLong(1000);
@@ -112,9 +112,9 @@ class ScheduleServiceImplTest {
         Clock fixed = Clock.fixed(Instant.parse("2026-07-10T10:00:00Z"), ZoneId.of("Asia/Shanghai"));
         scheduleService = new ScheduleServiceImpl(
                 scheduleMapper, assignmentMapper, scheduleEndLogMapper, dmStaffMapper, scriptMapper,
-                scriptCharacterMapper, leaveRecordMapper, dmSkillMapper, nightShiftConfigMapper,
-                nightShiftOverrideMapper, seatLockRecordMapper, storeMapper, payslipMapper,
-                payrollService, calculator, securityUtil, snowflakeIdUtil, fixed);
+                scriptCharacterMapper, leaveRecordMapper, dmSkillMapper, scriptNightTierMapper,
+                seatLockRecordMapper, storeMapper, payslipMapper, payrollService, calculator,
+                nightTierCalculator, securityUtil, snowflakeIdUtil, fixed);
 
         dmA = buildDm(DM_A_ID, "A", 1);
         dmB = buildDm(DM_B_ID, "B", 1);
@@ -140,19 +140,7 @@ class ScheduleServiceImplTest {
         when(scriptMapper.selectById(SCRIPT_ID)).thenReturn(script);
 
         when(scriptCharacterMapper.selectList(any())).thenReturn(chars);
-        NightRuleRow rule = new NightRuleRow();
-        rule.setScriptId(SCRIPT_ID);
-        rule.setStoreId(STORE_ID);
-        rule.setTier1Start(LocalTime.of(22, 0));
-        rule.setTier1End(LocalTime.of(23, 59, 59));
-        rule.setFee1(500);
-        rule.setTier2Start(LocalTime.of(0, 0));
-        rule.setTier2End(LocalTime.of(1, 59, 59));
-        rule.setFee2(1000);
-        rule.setTier3Start(LocalTime.of(2, 0));
-        rule.setTier3End(LocalTime.of(5, 59, 59));
-        rule.setFee3(1500);
-        when(nightShiftConfigMapper.selectEffectiveRule(any(), any(), any())).thenReturn(rule);
+        when(scriptNightTierMapper.selectEffectiveTiers(any(), any(), any())).thenReturn(nightTierRows());
 
         when(dmStaffMapper.selectBatchIds(anyCollection())).thenReturn(List.of(dmA, dmB, dmC));
         when(dmStaffMapper.selectList(any())).thenReturn(List.of(dmA, dmB, dmC));
@@ -176,7 +164,6 @@ class ScheduleServiceImplTest {
             return 1;
         });
         when(assignmentMapper.selectList(any())).thenAnswer(inv -> {
-            Wrapper<?> w = inv.getArgument(0);
             return new ArrayList<>(storedAssignments);
         });
         when(snowflakeIdUtil.nextId()).thenAnswer(inv -> idSeq.incrementAndGet());
@@ -209,6 +196,7 @@ class ScheduleServiceImplTest {
     @Test
     void L3_morningLeaveDoesNotBlockAfternoon() {
         mockLeave(DM_A_ID, DATE_7_10, DATE_7_10, LocalTime.of(9, 0), LocalTime.of(12, 0));
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
         assertThatCode(() -> scheduleService.create(req)).doesNotThrowAnyException();
@@ -218,6 +206,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void M4_sameDmMultipleLeadRoles_shouldSucceed() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_A_ID)));
         ScheduleResponse resp = scheduleService.create(req);
@@ -237,6 +226,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void missingLeadAssignment_shouldFail() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID)));
         assertThatThrownBy(() -> scheduleService.create(req))
@@ -247,6 +237,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void duplicateCharacterAssignment_shouldFail() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD1, DM_B_ID), assign(CHAR_LEAD2, DM_C_ID)));
         assertThatThrownBy(() -> scheduleService.create(req))
@@ -259,6 +250,7 @@ class ScheduleServiceImplTest {
     void dmNotActive_shouldFail() {
         when(dmStaffMapper.selectBatchIds(anyCollection()))
                 .thenReturn(List.of(buildDm(DM_A_ID, "A", 3), dmB, dmC));
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
         assertThatThrownBy(() -> scheduleService.create(req))
@@ -267,7 +259,7 @@ class ScheduleServiceImplTest {
                         .isEqualTo(ErrorCode.DM_NOT_AVAILABLE.getCode()));
     }
 
-    // ========== 技能 ==========
+    // ========== 技能（严格：必须精确到角色，无技能不放行） ==========
 
     @Test
     void S1_dmLacksConfiguredSkill_shouldFail() {
@@ -286,7 +278,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void S2_dmWithSkill_shouldSucceed() {
-        when(dmSkillMapper.selectList(any())).thenReturn(List.of(buildSkill(DM_A_ID, CHAR_LEAD1)));
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
         assertThatCode(() -> scheduleService.create(req)).doesNotThrowAnyException();
@@ -296,6 +288,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void crossScheduleMajorConflict_shouldFail() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         com.dmstore.dto.ConflictRow row = new com.dmstore.dto.ConflictRow();
         row.setScheduleId(999L);
         row.setDmId(DM_A_ID);
@@ -313,6 +306,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void roomConflict_shouldFail() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         com.dmstore.dto.ConflictRow row = new com.dmstore.dto.ConflictRow();
         row.setScheduleId(998L);
         row.setStartsAt(LocalDateTime.of(DATE_7_10, LocalTime.of(14, 0)));
@@ -329,6 +323,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void blankRoomSkipsConflictCheck() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
         req.setRoomName("   ");
@@ -346,13 +341,16 @@ class ScheduleServiceImplTest {
                         .isEqualTo(ErrorCode.STALE_VERSION.getCode()));
     }
 
+    // ========== 修仙计算（dayOffset 模型） ==========
+
     @Test
     void nightCalculation_distributesAndSnapshotsOnCreate() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_11, LocalTime.of(21, 0), LocalTime.of(1, 30),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_A_ID),
                         assign(CHAR_SUPPORT, DM_B_ID), assign(CHAR_CAMEO, DM_C_ID)));
         ScheduleResponse resp = scheduleService.create(req);
-        // 结束 01:30 命中第二档 10 元；合资格 DM: A、B
+        // 结束次日 01:30 命中第二档 10 元；合资格 DM: A、B（去重）
         assertThat(resp.getIsNightShift()).isEqualTo(1);
         assertThat(resp.getNightTier()).isEqualTo(2);
         assertThat(resp.getNightSummary().getPoolAmount()).isEqualTo("10.00");
@@ -365,6 +363,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void outsideNightWindow_noAllowance() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
         ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
                 List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
         ScheduleResponse resp = scheduleService.create(req);
@@ -373,20 +372,26 @@ class ScheduleServiceImplTest {
         assertThat(resp.getNightSummary().getHints()).contains("时段外");
     }
 
-    // ========== 候选 DM ==========
+    // ========== 候选 DM（严格匹配，只返回可用 DM） ==========
 
     @Test
-    void availableDms_returnsReasons() {
-        when(leaveRecordMapper.selectList(any())).thenAnswer(inv -> {
-            LeaveRecord lv = new LeaveRecord();
-            lv.setLeaveId(1L);
-            lv.setDmId(DM_A_ID);
-            lv.setStoreId(STORE_ID);
-            lv.setStartDate(DATE_7_10);
-            lv.setEndDate(DATE_7_10);
-            lv.setStatus(LeaveStatusEnum.ACTIVE.getCode());
-            return List.of(lv);
-        });
+    void availableDms_leadNoSkill_emptyAndReason() {
+        when(dmSkillMapper.selectList(any())).thenReturn(Collections.emptyList());
+        List<CharacterAvailableDmsResponse> result = scheduleService.getAvailableDms(
+                SCRIPT_ID, DATE_7_10, LocalTime.of(14, 0), DATE_7_10, LocalTime.of(17, 0), null);
+        CharacterAvailableDmsResponse lead1 = result.get(0);
+        assertThat(lead1.getReasonCode()).isEqualTo("NO_SKILL");
+        assertThat(lead1.getAvailableDms()).isEmpty();
+        // 配角/客串不要求技能，列出在职 DM
+        CharacterAvailableDmsResponse support = result.get(2);
+        assertThat(support.getAvailableDms()).extracting(d -> d.getDmId())
+                .containsExactlyInAnyOrder(DM_A_ID, DM_B_ID, DM_C_ID);
+    }
+
+    @Test
+    void availableDms_conflictExcludedFromLead() {
+        when(dmSkillMapper.selectList(any())).thenReturn(List.of(buildSkill(DM_A_ID, CHAR_LEAD1),
+                buildSkill(DM_B_ID, CHAR_LEAD1)));
         com.dmstore.dto.ConflictRow conflict = new com.dmstore.dto.ConflictRow();
         conflict.setDmId(DM_B_ID);
         when(scheduleMapper.selectLeadConflictScheduleIds(any(), anyList(), any(), any(), any()))
@@ -394,29 +399,48 @@ class ScheduleServiceImplTest {
 
         List<CharacterAvailableDmsResponse> result = scheduleService.getAvailableDms(
                 SCRIPT_ID, DATE_7_10, LocalTime.of(14, 0), DATE_7_10, LocalTime.of(17, 0), null);
-        assertThat(result).hasSize(4);
         CharacterAvailableDmsResponse lead1 = result.get(0);
-        assertThat(lead1.getCharacterId()).isEqualTo(CHAR_LEAD1);
-        assertThat(lead1.getAvailableDms()).hasSize(3);
-        assertThat(findDm(lead1, DM_A_ID).getUnavailableReasons()).contains("ON_LEAVE");
-        assertThat(findDm(lead1, DM_B_ID).getUnavailableReasons()).contains("MAJOR_CONFLICT");
-        assertThat(findDm(lead1, DM_C_ID).isAvailable()).isTrue();
+        assertThat(lead1.getAvailableDms()).extracting(d -> d.getDmId())
+                .containsExactly(DM_A_ID);
     }
 
     @Test
-    void availableDms_skillReasonForLeadOnly() {
+    void availableDms_onLeaveExcludedFromAllRoles() {
         when(dmSkillMapper.selectList(any())).thenReturn(List.of(buildSkill(DM_A_ID, CHAR_LEAD1)));
+        mockLeave(DM_A_ID, DATE_7_10, DATE_7_10, null, null);
         List<CharacterAvailableDmsResponse> result = scheduleService.getAvailableDms(
                 SCRIPT_ID, DATE_7_10, LocalTime.of(14, 0), DATE_7_10, LocalTime.of(17, 0), null);
         CharacterAvailableDmsResponse lead1 = result.get(0);
-        assertThat(findDm(lead1, DM_A_ID).isAvailable()).isTrue();
-        assertThat(findDm(lead1, DM_B_ID).getUnavailableReasons()).contains("SKILL");
-        // 配角不限制技能
+        assertThat(lead1.getAvailableDms()).isEmpty();
         CharacterAvailableDmsResponse support = result.get(2);
-        assertThat(findDm(support, DM_B_ID).getUnavailableReasons()).doesNotContain("SKILL");
+        assertThat(support.getAvailableDms()).extracting(d -> d.getDmId())
+                .containsExactlyInAnyOrder(DM_B_ID, DM_C_ID);
     }
 
     // ========== 辅助 ==========
+
+    private List<DmSkill> bothLeadSkills() {
+        return List.of(buildSkill(DM_A_ID, CHAR_LEAD1), buildSkill(DM_A_ID, CHAR_LEAD2),
+                buildSkill(DM_B_ID, CHAR_LEAD1), buildSkill(DM_B_ID, CHAR_LEAD2));
+    }
+
+    private List<NightTierRow> nightTierRows() {
+        return List.of(
+                tierRow(1, 0, LocalTime.of(22, 0), 500, null),
+                tierRow(2, 1, LocalTime.of(0, 0), 1000, null),
+                tierRow(3, 1, LocalTime.of(2, 0), 1500, null));
+    }
+
+    private NightTierRow tierRow(int no, int offset, LocalTime time, int base, Integer override) {
+        NightTierRow r = new NightTierRow();
+        r.setTierNo(no);
+        r.setDayOffset(offset);
+        r.setStartTime(time);
+        r.setBaseCents(base);
+        r.setOverrideCents(override);
+        r.setEffectiveCents(override != null ? override : base);
+        return r;
+    }
 
     private ScheduleCreateRequest buildRequest(LocalDate startDate, LocalDate endDate,
                                                 LocalTime startTime, LocalTime endTime,
@@ -483,13 +507,5 @@ class ScheduleServiceImplTest {
         lv.setEndTime(et);
         lv.setStatus(LeaveStatusEnum.ACTIVE.getCode());
         when(leaveRecordMapper.selectList(any())).thenReturn(List.of(lv));
-    }
-
-    private static com.dmstore.dto.response.AvailableDmResponse findDm(
-            CharacterAvailableDmsResponse charDms, Long dmId) {
-        return charDms.getAvailableDms().stream()
-                .filter(d -> d.getDmId().equals(dmId))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("DM " + dmId + " not found"));
     }
 }

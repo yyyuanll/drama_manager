@@ -5,6 +5,7 @@ import com.dmstore.dto.ConflictRow;
 import com.dmstore.entity.Schedule;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -56,4 +57,15 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
                                            @Param("dmId") Long dmId,
                                            @Param("startsAt") LocalDateTime startsAt,
                                            @Param("endsAt") LocalDateTime endsAt);
+
+    /** 删除角色技能前守卫：该 DM 是否仍有进行中/未来有效排班引用该角色 */
+    @Select("SELECT DISTINCT s.* FROM `schedule` s JOIN schedule_character_assignment a " +
+            " ON a.schedule_id = s.schedule_id AND a.store_id = s.store_id AND a.script_id = s.script_id " +
+            " AND a.deleted = 0 WHERE s.store_id = #{storeId} AND s.deleted = 0 AND s.status <> 5 " +
+            " AND s.ends_at > #{asOf} AND a.dm_id = #{dmId} AND a.character_id = #{characterId} " +
+            " ORDER BY s.starts_at")
+    List<Schedule> selectFutureSchedulesByDmCharacter(@Param("storeId") Long storeId,
+                                                      @Param("dmId") Long dmId,
+                                                      @Param("characterId") Long characterId,
+                                                      @Param("asOf") LocalDateTime asOf);
 }

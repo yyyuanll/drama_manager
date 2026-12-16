@@ -11,5 +11,7 @@ public class CharacterAvailableDmsResponse {
     private Integer roleType;
     private String rolePay;
     private Boolean nightEligible;
+    /** NO_SKILL=无人会此角色 / NO_AVAILABLE_DM=会的人当前均不可用 */
+    private String reasonCode;
     private List<AvailableDmResponse> availableDms;
 }

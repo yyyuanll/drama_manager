@@ -136,41 +136,8 @@
         </div>
 
         <el-divider content-position="left">修仙规则（每个剧本独立设置；金额为该档全场补贴总额，不是每人金额）</el-divider>
-        <el-row :gutter="12" v-for="tier in 3" :key="tier" class="night-row">
-          <el-col :span="7">
-            <el-form-item :label="`第${tier}档开始`">
-              <el-time-picker
-                v-model="form.nightConfig[`tier${tier}Start`]"
-                format="HH:mm:ss"
-                value-format="HH:mm:ss"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-          <el-col :span="7">
-            <el-form-item label="结束">
-              <el-time-picker
-                v-model="form.nightConfig[`tier${tier}End`]"
-                format="HH:mm:ss"
-                value-format="HH:mm:ss"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <el-form-item label="全额(元)">
-              <el-input-number
-                v-model="form.nightConfig[`tier${tier}Amount`]"
-                :min="0"
-                :precision="2"
-                :step="1"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-form-item label="规则备注">
-          <el-input v-model="form.nightConfig.remark" placeholder="可选" maxlength="255" />
+        <el-form-item label="修仙补贴">
+          <NightTierEditor ref="nightTierRef" v-model="form.nightTiers" />
         </el-form-item>
 
         <el-divider content-position="left">费用信息(元)</el-divider>
@@ -214,24 +181,15 @@ import { Delete } from '@element-plus/icons-vue'
 import { createScript } from '@/api/script'
 import { SCRIPT_TYPES, CHARACTER_ROLE_TYPES } from '@/utils/constants'
 import { toYuanString } from '@/utils/money'
+import NightTierEditor from '@/components/NightTierEditor.vue'
 
 const router = useRouter()
 const formRef = ref(null)
+const nightTierRef = ref(null)
 const submitting = ref(false)
 
-function defaultNightConfig() {
-  return {
-    tier1Start: '22:00:00',
-    tier1End: '23:59:59',
-    tier1Amount: 5,
-    tier2Start: '00:00:00',
-    tier2End: '01:59:59',
-    tier2Amount: 10,
-    tier3Start: '02:00:00',
-    tier3End: '05:59:59',
-    tier3Amount: 15,
-    remark: '',
-  }
+function defaultNightTiers() {
+  return [{ tierNo: 1, dayOffset: 0, startTime: '', amount: null }]
 }
 
 const form = reactive({
@@ -251,7 +209,7 @@ const form = reactive({
   isExclusive: false,
   description: '',
   characters: [],
-  nightConfig: defaultNightConfig(),
+  nightTiers: defaultNightTiers(),
 })
 
 const rules = {
@@ -345,16 +303,10 @@ function validateBusiness() {
     ElMessage.warning('最少玩家人数不能大于最多玩家人数')
     return false
   }
-  const nc = form.nightConfig
-  for (let t = 1; t <= 3; t++) {
-    if (!nc[`tier${t}Start`] || !nc[`tier${t}End`]) {
-      ElMessage.warning(`请填写第${t}档修仙时段`)
-      return false
-    }
-    if (nc[`tier${t}Amount`] === null || nc[`tier${t}Amount`] === undefined) {
-      ElMessage.warning(`请填写第${t}档修仙金额`)
-      return false
-    }
+  const nightCheck = nightTierRef.value?.validate()
+  if (nightCheck && !nightCheck.valid) {
+    ElMessage.warning(nightCheck.message)
+    return false
   }
   return true
 }
@@ -365,7 +317,6 @@ async function handleSubmit() {
   if (!validateBusiness()) return
   submitting.value = true
   try {
-    const nc = form.nightConfig
     const payload = {
       name: form.name.trim(),
       type: form.type,
@@ -387,16 +338,12 @@ async function handleSubmit() {
         nightEligible: !!c.nightEligible,
       })),
       nightConfig: {
-        tier1Start: nc.tier1Start,
-        tier1End: nc.tier1End,
-        tier1Amount: toYuanString(nc.tier1Amount),
-        tier2Start: nc.tier2Start,
-        tier2End: nc.tier2End,
-        tier2Amount: toYuanString(nc.tier2Amount),
-        tier3Start: nc.tier3Start,
-        tier3End: nc.tier3End,
-        tier3Amount: toYuanString(nc.tier3Amount),
-        remark: nc.remark || null,
+        tiers: form.nightTiers.map((t) => ({
+          tierNo: t.tierNo,
+          dayOffset: t.dayOffset,
+          startTime: t.startTime,
+          amount: toYuanString(t.amount),
+        })),
       },
     }
     await createScript(payload)

@@ -5,7 +5,7 @@ import lombok.Data;
 import java.util.List;
 
 @Data
-public class NightShiftOverrideListResponse {
+public class NightOverrideListResponse {
     private Integer rowVersion;
-    private List<NightShiftOverrideResponse> overrides;
+    private List<NightOverrideResponse> overrides;
 }

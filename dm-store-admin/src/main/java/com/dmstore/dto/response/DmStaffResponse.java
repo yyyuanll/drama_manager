@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 public class DmStaffResponse {
@@ -27,6 +28,8 @@ public class DmStaffResponse {
     private Integer status;
     private LocalDate joinedAt;
     private LocalDate leftAt;
+    private Integer rowVersion;
+    private List<ScriptSkillGroupResponse> scriptSkills;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -49,6 +52,7 @@ public class DmStaffResponse {
         rsp.setStatus(staff.getStatus());
         rsp.setJoinedAt(staff.getJoinedAt());
         rsp.setLeftAt(staff.getLeftAt());
+        rsp.setRowVersion(staff.getRowVersion());
         rsp.setCreatedAt(staff.getCreatedAt());
         rsp.setUpdatedAt(staff.getUpdatedAt());
         return rsp;

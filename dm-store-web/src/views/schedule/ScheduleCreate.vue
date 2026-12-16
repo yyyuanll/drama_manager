@@ -124,16 +124,24 @@
               :clearable="char.roleType !== 1"
               filterable
               style="flex: 1"
-              @change="schedulePreview"
+              @change="(v) => onAssignmentChange(char, v)"
             >
               <el-option
                 v-for="dm in candidateOptions(char)"
                 :key="dm.dmId"
                 :label="candidateLabel(dm)"
                 :value="dm.dmId"
-                :disabled="!dm.available"
               />
             </el-select>
+          </div>
+          <div v-if="char.roleType === 1" class="lead-hint">
+            <el-tag v-if="autoFilled(char)" size="small" type="success">自动匹配</el-tag>
+            <span v-else-if="reasonCodes[char.characterId] === 'NO_SKILL'" class="lead-warn">
+              尚未配置会演此角色的 DM
+            </span>
+            <span v-else-if="reasonCodes[char.characterId] === 'NO_AVAILABLE_DM'" class="lead-warn">
+              会演的 DM 当前均不可用，请调整时间或配置技能
+            </span>
           </div>
         </el-form-item>
 
@@ -172,7 +180,7 @@
           <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="备注信息" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="submitting" :disabled="!!loadError" @click="handleSubmit">
+          <el-button type="primary" :loading="submitting" :disabled="!!loadError || !!candidateError" @click="handleSubmit">
             保存
           </el-button>
           <el-button @click="handleCancel">取消</el-button>
@@ -212,9 +220,12 @@ const selectedScript = ref(null)
 const scriptCharacters = ref([])
 const scriptVersion = ref(null)
 const availableDms = ref({})
+const reasonCodes = ref({})
+const selectionSource = reactive({})
 const assignments = reactive({})
 const previewData = ref(null)
 const loadError = ref('')
+const candidateError = ref('')
 const rowVersion = ref(0)
 
 let candidateToken = 0
@@ -246,27 +257,28 @@ const dmNameCache = computed(() => {
   return map
 })
 
-const REASON_LABELS = {
-  INACTIVE: '非在职',
-  ON_LEAVE: '请假中',
-  SKILL: '缺角色技能',
-  MAJOR_CONFLICT: '跨场主角冲突',
-}
-
 function candidateLabel(dm) {
   const stars = dm.proficiency ? ' ' + '⭐'.repeat(dm.proficiency) : ''
-  const reasons = (dm.unavailableReasons || []).map((r) => REASON_LABELS[r] || r)
-  return dm.dmName + stars + (reasons.length ? ` (${reasons.join('、')})` : '')
+  return dm.dmName + stars
 }
 
 function candidateOptions(char) {
   const list = availableDms.value[char.characterId] || []
   const current = assignments[char.characterId]
-  if (current && !list.some((d) => String(d.dmId) === String(current))) {
+  if (current != null && current !== '' && !list.some((d) => String(d.dmId) === String(current))) {
     const name = dmNameCache.value[current] || `DM ${current}`
-    return [...list, { dmId: current, dmName: name, available: true, unavailableReasons: [] }]
+    return [...list, { dmId: current, dmName: name, proficiency: null }]
   }
   return list
+}
+
+function autoFilled(char) {
+  return selectionSource[char.characterId] === 'AUTO'
+}
+
+function onAssignmentChange(char, val) {
+  selectionSource[char.characterId] = val == null || val === '' ? 'EMPTY' : 'MANUAL'
+  schedulePreview()
 }
 
 function handleScheduleDateChange(val) {
@@ -287,7 +299,7 @@ async function loadScripts() {
 
 async function loadDmStaff() {
   try {
-    const res = await getDmStaffs({ page: 1, size: 999, status: 1 })
+    const res = await getDmStaffs({ page: 1, size: 999 })
     dmStaffOptions.value = res.records || []
   } catch {
     dmStaffOptions.value = []
@@ -300,9 +312,12 @@ async function handleScriptChange(scriptId) {
   scriptCharacters.value = []
   scriptVersion.value = null
   availableDms.value = {}
+  reasonCodes.value = {}
   previewData.value = null
   loadError.value = ''
+  candidateError.value = ''
   Object.keys(assignments).forEach((k) => delete assignments[k])
+  Object.keys(selectionSource).forEach((k) => delete selectionSource[k])
   if (!scriptId) return
   await loadScriptCharacters(scriptId)
   await refreshCandidates()
@@ -329,6 +344,7 @@ function hasCompleteTime() {
 async function refreshCandidates() {
   if (!form.scriptId || !scriptCharacters.value.length || !hasCompleteTime()) {
     availableDms.value = {}
+    reasonCodes.value = {}
     return
   }
   const token = ++candidateToken
@@ -343,12 +359,43 @@ async function refreshCandidates() {
     })
     if (token !== candidateToken) return
     const map = {}
+    const reasons = {}
     ;(res || []).forEach((char) => {
       map[char.characterId] = char.availableDms || []
+      reasons[char.characterId] = char.reasonCode || null
     })
     availableDms.value = map
+    reasonCodes.value = reasons
+    candidateError.value = ''
+    applyAutoFill()
   } catch {
-    if (token === candidateToken) availableDms.value = {}
+    if (token === candidateToken) {
+      candidateError.value = '候选加载失败，请重试'
+    }
+  }
+}
+
+function applyAutoFill() {
+  for (const char of scriptCharacters.value) {
+    if (char.roleType !== 1) continue
+    const charId = char.characterId
+    const list = availableDms.value[charId] || []
+    const current = assignments[charId]
+    const source = selectionSource[charId] || 'EMPTY'
+    if (source === 'MANUAL' || source === 'EXISTING') {
+      continue
+    }
+    if (current == null || current === '') {
+      if (list.length === 1) {
+        assignments[charId] = list[0].dmId
+        selectionSource[charId] = 'AUTO'
+      } else {
+        selectionSource[charId] = 'EMPTY'
+      }
+    } else if (source === 'AUTO' && list.length !== 1) {
+      delete assignments[charId]
+      selectionSource[charId] = 'EMPTY'
+    }
   }
 }
 
@@ -410,16 +457,24 @@ watch(
 async function handleSubmit() {
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
-  if (loadError.value) return
+  if (loadError.value || candidateError.value) return
   if (!scriptCharacters.value.length) {
     ElMessage.warning('该剧本未配置角色，无法排班')
     return
   }
+  let autoCount = 0
+  let missingCount = 0
   for (const char of scriptCharacters.value) {
-    if (char.roleType === 1 && !assignments[char.characterId]) {
-      ElMessage.warning(`请为角色「${char.name}」选择DM`)
-      return
+    if (char.roleType !== 1) continue
+    if (!assignments[char.characterId]) {
+      missingCount++
+    } else if (autoFilled(char)) {
+      autoCount++
     }
+  }
+  if (missingCount > 0) {
+    ElMessage.warning(`仍有 ${missingCount} 个主角未选择 DM`)
+    return
   }
   const list = buildAssignments()
   if (!list.length) {
@@ -481,9 +536,11 @@ async function loadForEdit() {
     selectedScript.value = scriptOptions.value.find((s) => String(s.scriptId) === String(detail.scriptId)) || null
 
     Object.keys(assignments).forEach((k) => delete assignments[k])
+    Object.keys(selectionSource).forEach((k) => delete selectionSource[k])
     if (detail.characterAssignments) {
       for (const a of detail.characterAssignments) {
         assignments[a.characterId] = a.dmId
+        selectionSource[a.characterId] = 'EXISTING'
       }
     }
     await loadScriptCharacters(detail.scriptId)
@@ -518,6 +575,13 @@ async function loadForEdit() {
   color: #606266;
   font-size: 13px;
   flex-shrink: 0;
+}
+.lead-hint {
+  margin-top: 4px;
+}
+.lead-warn {
+  color: #e6a23c;
+  font-size: 12px;
 }
 .preview-box {
   background: #f5f7fa;

@@ -58,5 +58,5 @@ public class ScriptCreateRequest {
 
     /** 修仙规则：新建必填；更新省略=不改 */
     @Valid
-    private NightShiftConfigRequest nightConfig;
+    private NightConfigRequest nightConfig;
 }

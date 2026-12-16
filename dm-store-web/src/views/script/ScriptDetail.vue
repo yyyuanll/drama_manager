@@ -83,15 +83,14 @@
           <el-empty v-else description="未配置角色（补齐前不可新排）" :image-size="60" />
         </div>
 
-        <div style="margin-top: 16px" v-if="script.nightConfig">
+        <div style="margin-top: 16px" v-if="script.nightConfig && script.nightConfig.tiers && script.nightConfig.tiers.length">
           <h4 style="margin-bottom: 12px">修仙规则（每档为全场补贴金额）</h4>
-          <el-descriptions :column="3" border>
-            <el-descriptions-item v-for="tier in 3" :key="tier" :label="`第${tier}档`">
-              {{ script.nightConfig[`tier${tier}Start`] }} ~ {{ script.nightConfig[`tier${tier}End`] }}
-              <strong style="margin-left: 8px">{{ formatYuan(script.nightConfig[`tier${tier}Amount`]) }}</strong>
+          <el-descriptions :column="1" border>
+            <el-descriptions-item v-for="t in script.nightConfig.tiers" :key="t.tierNo" :label="`第${t.tierNo}档`">
+              {{ t.dayOffset === 1 ? '开场次日' : '开场当日' }} {{ (t.startTime || '').slice(0, 5) }} 起，全场
+              <strong style="margin-left: 8px">{{ formatYuan(t.amount) }}</strong>
             </el-descriptions-item>
           </el-descriptions>
-          <div v-if="script.nightConfig.remark" class="remark">备注：{{ script.nightConfig.remark }}</div>
         </div>
         <div style="margin-top: 16px" v-else>
           <el-alert title="尚未配置修仙规则（不可新排班）" type="warning" :closable="false" show-icon />
@@ -209,35 +208,8 @@
           </div>
 
           <el-divider content-position="left">修仙规则（每档为全场补贴金额，不是每人金额）</el-divider>
-          <el-row :gutter="12" v-for="tier in 3" :key="tier" class="night-row">
-            <el-col :span="7">
-              <el-form-item :label="`第${tier}档开始`">
-                <el-time-picker
-                  v-model="form.nightConfig[`tier${tier}Start`]"
-                  format="HH:mm:ss"
-                  value-format="HH:mm:ss"
-                  style="width: 100%"
-                />
-              </el-form-item>
-            </el-col>
-            <el-col :span="7">
-              <el-form-item label="结束">
-                <el-time-picker
-                  v-model="form.nightConfig[`tier${tier}End`]"
-                  format="HH:mm:ss"
-                  value-format="HH:mm:ss"
-                  style="width: 100%"
-                />
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
-              <el-form-item label="全场金额(元)">
-                <el-input-number v-model="form.nightConfig[`tier${tier}Amount`]" :min="0" :precision="2" style="width: 100%" />
-              </el-form-item>
-            </el-col>
-          </el-row>
-          <el-form-item label="规则备注">
-            <el-input v-model="form.nightConfig.remark" maxlength="255" />
+          <el-form-item label="修仙补贴">
+            <NightTierEditor ref="nightTierRef" v-model="form.nightTiers" />
           </el-form-item>
 
           <el-divider content-position="left">费用信息(元)</el-divider>
@@ -273,16 +245,18 @@ import dayjs from 'dayjs'
 import { getScriptDetail, updateScript } from '@/api/script'
 import { SCRIPT_TYPES, SCRIPT_STATUS, CHARACTER_ROLE_TYPES } from '@/utils/constants'
 import { formatYuan, toYuanString } from '@/utils/money'
+import NightTierEditor from '@/components/NightTierEditor.vue'
 
 const route = useRoute()
 const router = useRouter()
 const formRef = ref(null)
+const nightTierRef = ref(null)
 
 const loading = ref(false)
 const saving = ref(false)
 const isEditing = ref(false)
 const script = ref({})
-const form = reactive({ characters: [], nightConfig: {} })
+const form = reactive({ characters: [], nightTiers: [] })
 
 const rules = {
   name: [{ required: true, message: '请输入剧本名称', trigger: 'blur' }],
@@ -333,19 +307,16 @@ function enterEdit() {
       rolePay: c.rolePay != null ? Number(c.rolePay) : null,
       nightEligible: !!c.nightEligible,
     })),
-    nightConfig: {
-      tier1Start: nc.tier1Start || '22:00:00',
-      tier1End: nc.tier1End || '23:59:59',
-      tier1Amount: nc.tier1Amount != null ? Number(nc.tier1Amount) : 5,
-      tier2Start: nc.tier2Start || '00:00:00',
-      tier2End: nc.tier2End || '01:59:59',
-      tier2Amount: nc.tier2Amount != null ? Number(nc.tier2Amount) : 10,
-      tier3Start: nc.tier3Start || '02:00:00',
-      tier3End: nc.tier3End || '05:59:59',
-      tier3Amount: nc.tier3Amount != null ? Number(nc.tier3Amount) : 15,
-      remark: nc.remark || '',
-    },
+    nightTiers: (nc.tiers || []).map((t) => ({
+      tierNo: t.tierNo,
+      dayOffset: t.dayOffset,
+      startTime: t.startTime,
+      amount: t.amount != null ? Number(t.amount) : null,
+    })),
   })
+  if (form.nightTiers.length === 0) {
+    form.nightTiers = [{ tierNo: 1, dayOffset: 0, startTime: '', amount: null }]
+  }
   isEditing.value = true
 }
 
@@ -383,16 +354,10 @@ function validateBusiness() {
     ElMessage.warning('最少玩家人数不能大于最多玩家人数')
     return false
   }
-  const nc = form.nightConfig
-  for (let t = 1; t <= 3; t++) {
-    if (!nc[`tier${t}Start`] || !nc[`tier${t}End`]) {
-      ElMessage.warning(`请填写第${t}档修仙时段`)
-      return false
-    }
-    if (nc[`tier${t}Amount`] == null) {
-      ElMessage.warning(`请填写第${t}档修仙金额`)
-      return false
-    }
+  const nightCheck = nightTierRef.value?.validate()
+  if (nightCheck && !nightCheck.valid) {
+    ElMessage.warning(nightCheck.message)
+    return false
   }
   return true
 }
@@ -403,7 +368,6 @@ async function handleSave() {
   if (!validateBusiness()) return
   saving.value = true
   try {
-    const nc = form.nightConfig
     const payload = {
       name: form.name.trim(),
       type: form.type,
@@ -430,16 +394,12 @@ async function handleSave() {
         return item
       }),
       nightConfig: {
-        tier1Start: nc.tier1Start,
-        tier1End: nc.tier1End,
-        tier1Amount: toYuanString(nc.tier1Amount),
-        tier2Start: nc.tier2Start,
-        tier2End: nc.tier2End,
-        tier2Amount: toYuanString(nc.tier2Amount),
-        tier3Start: nc.tier3Start,
-        tier3End: nc.tier3End,
-        tier3Amount: toYuanString(nc.tier3Amount),
-        remark: nc.remark || null,
+        tiers: form.nightTiers.map((t) => ({
+          tierNo: t.tierNo,
+          dayOffset: t.dayOffset,
+          startTime: t.startTime,
+          amount: toYuanString(t.amount),
+        })),
       },
     }
     await updateScript(route.params.id, payload)

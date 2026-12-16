@@ -1,11 +1,13 @@
 package com.dmstore.dto.request;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 @Data
 public class DmStaffCreateRequest {
@@ -43,4 +45,13 @@ public class DmStaffCreateRequest {
     private String intro;
 
     private LocalDate joinedAt;
+
+    /** 更新时携带的员工版本号 */
+    private Integer rowVersion;
+
+    /**
+     * 会演的剧本与角色。创建/更新语义：
+     * null（缺省）＝不动技能；[]＝确认清空可编辑的具体角色技能；非空＝整组替换。
+     */
+    private List<@Valid ScriptSkillGroupRequest> scriptSkills;
 }

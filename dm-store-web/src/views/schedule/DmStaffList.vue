@@ -139,10 +139,13 @@
             style="width: 100%"
           />
         </el-form-item>
+        <el-form-item label="会演的剧本和角色">
+          <DmScriptSkillsEditor ref="skillsEditorRef" v-model="dialogForm.scriptSkills" />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showCreateDialog = false">取消</el-button>
-        <el-button type="primary" :loading="dialogSaving" @click="handleDialogConfirm">确定</el-button>
+        <el-button type="primary" :loading="dialogSaving" :disabled="dialogLoading" @click="handleDialogConfirm">确定</el-button>
       </template>
     </el-dialog>
   </div>
@@ -153,10 +156,11 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
-import { getDmStaffs, createDmStaff, updateDmStaff, deleteDmStaff } from '@/api/schedule'
+import { getDmStaffs, getDmStaffDetail, createDmStaff, updateDmStaff, deleteDmStaff } from '@/api/schedule'
 import { DM_STATUS, EMPLOYMENT_TYPES } from '@/utils/constants'
-import { formatYuan } from '@/utils/money'
+import { formatYuan, toYuanString } from '@/utils/money'
 import Pagination from '@/components/Pagination.vue'
+import DmScriptSkillsEditor from '@/components/DmScriptSkillsEditor.vue'
 
 const router = useRouter()
 
@@ -174,13 +178,17 @@ const showCreateDialog = ref(false)
 const isEditing = ref(false)
 const editingId = ref(null)
 const dialogSaving = ref(false)
+const dialogLoading = ref(false)
 const dialogFormRef = ref(null)
+const skillsEditorRef = ref(null)
 const dialogForm = reactive({
   name: '',
   phone: '',
   employmentType: null,
   status: 1,
   dailyBasePay: null,
+  rowVersion: null,
+  scriptSkills: [],
 })
 
 const dialogRules = {
@@ -228,17 +236,30 @@ function handleView(row) {
   router.push(`/dm-staff/${row.dmId}`)
 }
 
-function handleEdit(row) {
+async function handleEdit(row) {
   isEditing.value = true
   editingId.value = row.dmId
-  Object.assign(dialogForm, {
-    name: row.name || '',
-    phone: row.phone || '',
-    employmentType: row.employmentType,
-    status: row.status,
-    dailyBasePay: row.dailyBasePay ? Number(row.dailyBasePay) : null,
-  })
   showCreateDialog.value = true
+  dialogLoading.value = true
+  try {
+    const d = await getDmStaffDetail(row.dmId)
+    Object.assign(dialogForm, {
+      name: d.name || '',
+      phone: d.phone || '',
+      employmentType: d.employmentType,
+      status: d.status,
+      dailyBasePay: d.dailyBasePay != null ? Number(d.dailyBasePay) : null,
+      rowVersion: d.rowVersion,
+      scriptSkills: (d.scriptSkills || []).map((g) => ({
+        scriptId: g.scriptId,
+        characterIds: g.characterIds || [],
+      })),
+    })
+  } catch {
+    showCreateDialog.value = false
+  } finally {
+    dialogLoading.value = false
+  }
 }
 
 function handleDialogClose() {
@@ -251,6 +272,8 @@ function handleDialogClose() {
     employmentType: null,
     status: 1,
     dailyBasePay: null,
+    rowVersion: null,
+    scriptSkills: [],
   })
 }
 
@@ -267,13 +290,29 @@ async function handleDelete(row) {
 async function handleDialogConfirm() {
   const valid = await dialogFormRef.value.validate().catch(() => false)
   if (!valid) return
+  const skillsCheck = skillsEditorRef.value?.validate()
+  if (skillsCheck && !skillsCheck.valid) {
+    ElMessage.warning(skillsCheck.message)
+    return
+  }
   dialogSaving.value = true
   try {
+    const payload = {
+      name: dialogForm.name.trim(),
+      phone: dialogForm.phone,
+      employmentType: dialogForm.employmentType,
+      dailyBasePay: dialogForm.dailyBasePay != null ? toYuanString(dialogForm.dailyBasePay) : null,
+      scriptSkills: dialogForm.scriptSkills.map((g) => ({
+        scriptId: g.scriptId,
+        characterIds: g.characterIds,
+      })),
+    }
     if (isEditing.value) {
-      await updateDmStaff(editingId.value, { ...dialogForm })
+      payload.rowVersion = dialogForm.rowVersion
+      await updateDmStaff(editingId.value, payload)
       ElMessage.success('更新成功')
     } else {
-      await createDmStaff({ ...dialogForm })
+      await createDmStaff(payload)
       ElMessage.success('添加成功')
     }
     showCreateDialog.value = false

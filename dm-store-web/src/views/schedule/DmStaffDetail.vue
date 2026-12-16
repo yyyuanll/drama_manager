@@ -79,8 +79,8 @@
               <el-form-item label="日基础薪资(元)" prop="dailyBasePay">
                 <el-input-number v-model="form.dailyBasePay" :min="0" :precision="2" style="width: 100%" />
               </el-form-item>
-              <el-form-item label="备注">
-                <el-input v-model="form.remark" type="textarea" :rows="3" />
+              <el-form-item label="会演的剧本和角色">
+                <DmScriptSkillsEditor ref="skillsEditorRef" v-model="form.scriptSkills" />
               </el-form-item>
             </el-form>
           </template>
@@ -271,10 +271,12 @@ import { getDmStaffDetail, updateDmStaff, addDmSkill, removeDmSkill } from '@/ap
 import { getSchedules } from '@/api/schedule'
 import { getScripts, getScriptDetail } from '@/api/script'
 import { DM_STATUS, EMPLOYMENT_TYPES, SCHEDULE_STATUS, DM_SKILL_TYPES, CHARACTER_ROLE_TYPES, SCRIPT_TYPES } from '@/utils/constants'
-import { formatYuan } from '@/utils/money'
+import { formatYuan, toYuanString } from '@/utils/money'
+import DmScriptSkillsEditor from '@/components/DmScriptSkillsEditor.vue'
 
 const route = useRoute()
 const formRef = ref(null)
+const skillsEditorRef = ref(null)
 
 const loading = ref(false)
 const saving = ref(false)
@@ -351,7 +353,11 @@ function enterEdit() {
     employmentType: staff.value.employmentType,
     status: staff.value.status,
     dailyBasePay: staff.value.dailyBasePay != null ? Number(staff.value.dailyBasePay) : null,
-    remark: staff.value.remark || '',
+    rowVersion: staff.value.rowVersion,
+    scriptSkills: (staff.value.scriptSkills || []).map((g) => ({
+      scriptId: g.scriptId,
+      characterIds: g.characterIds || [],
+    })),
   })
   isEditing.value = true
 }
@@ -364,9 +370,25 @@ function cancelEdit() {
 async function handleSave() {
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
+  const skillsCheck = skillsEditorRef.value?.validate()
+  if (skillsCheck && !skillsCheck.valid) {
+    ElMessage.warning(skillsCheck.message)
+    return
+  }
   saving.value = true
   try {
-    await updateDmStaff(route.params.id, { ...form })
+    const payload = {
+      name: form.name.trim(),
+      phone: form.phone,
+      employmentType: form.employmentType,
+      dailyBasePay: form.dailyBasePay != null ? toYuanString(form.dailyBasePay) : null,
+      rowVersion: form.rowVersion,
+      scriptSkills: form.scriptSkills.map((g) => ({
+        scriptId: g.scriptId,
+        characterIds: g.characterIds,
+      })),
+    }
+    await updateDmStaff(route.params.id, payload)
     ElMessage.success('保存成功')
     isEditing.value = false
     fetchDetail()

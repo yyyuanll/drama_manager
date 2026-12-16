@@ -4,33 +4,32 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.dmstore.dto.request.CharacterItem;
-import com.dmstore.dto.request.NightShiftConfigRequest;
 import com.dmstore.dto.request.ScriptCreateRequest;
 import com.dmstore.dto.request.ScriptQueryRequest;
 import com.dmstore.dto.response.CharacterResponse;
-import com.dmstore.dto.response.NightShiftConfigResponse;
+import com.dmstore.dto.response.NightConfigResponse;
+import com.dmstore.dto.response.NightTierResponse;
 import com.dmstore.dto.response.PageResult;
 import com.dmstore.dto.response.ScriptDetailResponse;
 import com.dmstore.dto.response.ScriptResponse;
 import com.dmstore.entity.DmSkill;
-import com.dmstore.entity.NightShiftConfig;
-import com.dmstore.entity.NightShiftOverride;
 import com.dmstore.entity.Schedule;
 import com.dmstore.entity.Script;
 import com.dmstore.entity.ScriptCharacter;
-import com.dmstore.entity.Store;
+import com.dmstore.entity.ScriptNightTier;
 import com.dmstore.enums.ScriptStatusEnum;
 import com.dmstore.exception.BusinessException;
 import com.dmstore.exception.ErrorCode;
 import com.dmstore.mapper.DmSkillMapper;
-import com.dmstore.mapper.NightShiftConfigMapper;
-import com.dmstore.mapper.NightShiftOverrideMapper;
 import com.dmstore.mapper.ScheduleMapper;
 import com.dmstore.mapper.ScriptCharacterMapper;
 import com.dmstore.mapper.ScriptMapper;
+import com.dmstore.mapper.ScriptNightTierMapper;
 import com.dmstore.mapper.StoreMapper;
 import com.dmstore.service.ScriptService;
-import com.dmstore.service.support.NightAllowanceCalculator;
+import com.dmstore.service.support.NightTierCalculator;
+import com.dmstore.service.support.NightTierWriteSupport;
+import com.dmstore.service.support.NightRuleSnapshot;
 import com.dmstore.util.MoneyUtil;
 import com.dmstore.util.SecurityUtil;
 import com.dmstore.util.SnowflakeIdUtil;
@@ -62,14 +61,14 @@ public class ScriptServiceImpl implements ScriptService {
 
     private final ScriptMapper scriptMapper;
     private final ScriptCharacterMapper scriptCharacterMapper;
-    private final NightShiftConfigMapper nightShiftConfigMapper;
-    private final NightShiftOverrideMapper nightShiftOverrideMapper;
+    private final ScriptNightTierMapper scriptNightTierMapper;
     private final DmSkillMapper dmSkillMapper;
     private final ScheduleMapper scheduleMapper;
     private final StoreMapper storeMapper;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
-    private final NightAllowanceCalculator nightAllowanceCalculator;
+    private final NightTierCalculator nightTierCalculator;
+    private final NightTierWriteSupport nightTierWriteSupport;
     private final Clock clock;
 
     @Override
@@ -83,10 +82,10 @@ public class ScriptServiceImpl implements ScriptService {
             throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "新建剧本必须至少配置一个角色");
         }
         if (request.getNightConfig() == null) {
-            throw new BusinessException(ErrorCode.NIGHT_RULE_INVALID.getCode(), "新建剧本必须配置三档修仙规则");
+            throw new BusinessException(ErrorCode.NIGHT_RULE_INVALID.getCode(), "新建剧本必须配置修仙档位");
         }
         validateCharacters(request.getCharacters(), false);
-        int[] fees = nightAllowanceCalculator.validateConfigAndConvert(request.getNightConfig());
+        List<NightRuleSnapshot.Tier> tiers = nightTierCalculator.validateAndConvert(request.getNightConfig());
 
         LocalDateTime now = LocalDateTime.now(clock);
         Script script = new Script();
@@ -104,18 +103,10 @@ public class ScriptServiceImpl implements ScriptService {
         scriptMapper.insert(script);
 
         insertCharacters(script.getScriptId(), storeId, request.getCharacters(), now);
+        nightTierWriteSupport.insertAll(storeId, script.getScriptId(), tiers);
 
-        NightShiftConfigRequest nc = request.getNightConfig();
-        NightShiftConfig config = new NightShiftConfig();
-        config.setConfigId(snowflakeIdUtil.nextId());
-        config.setStoreId(storeId);
-        config.setScriptId(script.getScriptId());
-        applyConfig(config, nc, fees);
-        config.setCreatedAt(now);
-        config.setUpdatedAt(now);
-        nightShiftConfigMapper.insert(config);
-
-        return toDetailResponse(script, loadCharacters(script.getScriptId()), config);
+        return toDetailResponse(script, loadCharacters(script.getScriptId()),
+                scriptNightTierMapper.selectByScript(storeId, script.getScriptId()));
     }
 
     @Override
@@ -185,9 +176,9 @@ public class ScriptServiceImpl implements ScriptService {
             }
         }
 
-        int[] fees = null;
         if (request.getNightConfig() != null) {
-            fees = nightAllowanceCalculator.validateConfigAndConvert(request.getNightConfig());
+            List<NightRuleSnapshot.Tier> tiers = nightTierCalculator.validateAndConvert(request.getNightConfig());
+            nightTierWriteSupport.replaceTiers(storeId, scriptId, tiers);
         }
 
         LocalDateTime now = LocalDateTime.now(clock);
@@ -237,7 +228,7 @@ public class ScriptServiceImpl implements ScriptService {
                     boolean changed = !Objects.equals(old.getName(), item.getName().trim())
                             || !Objects.equals(old.getRoleType(), item.getRoleType())
                             || !Objects.equals(old.getSortOrder(), resolveSortOrder(item, old.getSortOrder()))
-                            || !Objects.equals(old.getRolePayCents(), nightAllowanceCalculator.toCentsStrict(item.getRolePay()))
+                            || !Objects.equals(old.getRolePayCents(), nightTierCalculator.toCentsStrict(item.getRolePay()))
                             || !Objects.equals(Boolean.TRUE.equals(old.getNightEligible()), item.getNightEligible())
                             || (item.getAttrs() != null && !Objects.equals(old.getAttrs(), serializeAttrs(item.getAttrs())));
                     if (!changed) {
@@ -250,7 +241,7 @@ public class ScriptServiceImpl implements ScriptService {
                             .set(ScriptCharacter::getName, item.getName().trim())
                             .set(ScriptCharacter::getRoleType, item.getRoleType())
                             .set(ScriptCharacter::getSortOrder, (int) sortOrder)
-                            .set(ScriptCharacter::getRolePayCents, nightAllowanceCalculator.toCentsStrict(item.getRolePay()))
+                            .set(ScriptCharacter::getRolePayCents, nightTierCalculator.toCentsStrict(item.getRolePay()))
                             .set(ScriptCharacter::getNightEligible, item.getNightEligible())
                             .set(item.getAttrs() != null, ScriptCharacter::getAttrs, serializeAttrs(item.getAttrs()))
                             .set(ScriptCharacter::getUpdatedAt, now));
@@ -259,44 +250,16 @@ public class ScriptServiceImpl implements ScriptService {
             insertCharacters(scriptId, storeId, newItems, now);
         }
 
-        NightShiftConfig existingConfig = findConfig(storeId, scriptId);
-        if (fees != null) {
-            if (existingConfig != null) {
-                applyConfig(existingConfig, request.getNightConfig(), fees);
-                existingConfig.setUpdatedAt(now);
-                nightShiftConfigMapper.update(null, new LambdaUpdateWrapper<NightShiftConfig>()
-                        .eq(NightShiftConfig::getConfigId, existingConfig.getConfigId())
-                        .set(NightShiftConfig::getTier1Start, existingConfig.getTier1Start())
-                        .set(NightShiftConfig::getTier1End, existingConfig.getTier1End())
-                        .set(NightShiftConfig::getTier1Amount, existingConfig.getTier1Amount())
-                        .set(NightShiftConfig::getTier2Start, existingConfig.getTier2Start())
-                        .set(NightShiftConfig::getTier2End, existingConfig.getTier2End())
-                        .set(NightShiftConfig::getTier2Amount, existingConfig.getTier2Amount())
-                        .set(NightShiftConfig::getTier3Start, existingConfig.getTier3Start())
-                        .set(NightShiftConfig::getTier3End, existingConfig.getTier3End())
-                        .set(NightShiftConfig::getTier3Amount, existingConfig.getTier3Amount())
-                        .set(NightShiftConfig::getRemark, existingConfig.getRemark())
-                        .set(NightShiftConfig::getUpdatedAt, now));
-            } else {
-                existingConfig = new NightShiftConfig();
-                existingConfig.setConfigId(snowflakeIdUtil.nextId());
-                existingConfig.setStoreId(storeId);
-                existingConfig.setScriptId(scriptId);
-                applyConfig(existingConfig, request.getNightConfig(), fees);
-                existingConfig.setCreatedAt(now);
-                existingConfig.setUpdatedAt(now);
-                nightShiftConfigMapper.insert(existingConfig);
-            }
-        }
-
         Script fresh = scriptMapper.selectById(scriptId);
-        return toDetailResponse(fresh, loadCharacters(scriptId), existingConfig);
+        return toDetailResponse(fresh, loadCharacters(scriptId),
+                scriptNightTierMapper.selectByScript(storeId, scriptId));
     }
 
     @Override
     public ScriptDetailResponse getById(Long scriptId) {
         Script script = getScriptByIdAndStore(scriptId);
-        return toDetailResponse(script, loadCharacters(scriptId), findConfig(script.getStoreId(), scriptId));
+        return toDetailResponse(script, loadCharacters(scriptId),
+                scriptNightTierMapper.selectByScript(script.getStoreId(), scriptId));
     }
 
     @Override
@@ -327,23 +290,22 @@ public class ScriptServiceImpl implements ScriptService {
 
         List<Script> records = result.getRecords();
         Map<Long, List<ScriptCharacter>> charMap = Collections.emptyMap();
-        Map<Long, NightShiftConfig> configMap = Collections.emptyMap();
+        Map<Long, List<ScriptNightTier>> tierMap = Collections.emptyMap();
         if (!records.isEmpty()) {
             List<Long> ids = records.stream().map(Script::getScriptId).collect(Collectors.toList());
             charMap = scriptCharacterMapper.selectList(new LambdaQueryWrapper<ScriptCharacter>()
                             .in(ScriptCharacter::getScriptId, ids)
                             .orderByAsc(ScriptCharacter::getSortOrder))
                     .stream().collect(Collectors.groupingBy(ScriptCharacter::getScriptId));
-            configMap = nightShiftConfigMapper.selectList(new LambdaQueryWrapper<NightShiftConfig>()
-                            .eq(NightShiftConfig::getStoreId, storeId)
-                            .in(NightShiftConfig::getScriptId, ids))
-                    .stream().collect(Collectors.toMap(NightShiftConfig::getScriptId, c -> c, (a, b) -> a));
+            tierMap = scriptNightTierMapper.selectByScripts(storeId, ids).stream()
+                    .collect(Collectors.groupingBy(ScriptNightTier::getScriptId));
         }
         Map<Long, List<ScriptCharacter>> finalCharMap = charMap;
-        Map<Long, NightShiftConfig> finalConfigMap = configMap;
+        Map<Long, List<ScriptNightTier>> finalTierMap = tierMap;
         List<ScriptResponse> list = records.stream().map(script -> {
-            ScriptResponse rsp = toResponse(script, finalCharMap.getOrDefault(script.getScriptId(), Collections.emptyList()),
-                    finalConfigMap.get(script.getScriptId()));
+            ScriptResponse rsp = toResponse(script,
+                    finalCharMap.getOrDefault(script.getScriptId(), Collections.emptyList()),
+                    finalTierMap.getOrDefault(script.getScriptId(), Collections.emptyList()));
             rsp.setCharacters(null);
             return rsp;
         }).collect(Collectors.toList());
@@ -364,12 +326,7 @@ public class ScriptServiceImpl implements ScriptService {
         scriptMapper.deleteById(scriptId);
         scriptCharacterMapper.delete(new LambdaQueryWrapper<ScriptCharacter>()
                 .eq(ScriptCharacter::getScriptId, scriptId));
-        nightShiftConfigMapper.delete(new LambdaQueryWrapper<NightShiftConfig>()
-                .eq(NightShiftConfig::getStoreId, storeId)
-                .eq(NightShiftConfig::getScriptId, scriptId));
-        nightShiftOverrideMapper.delete(new LambdaQueryWrapper<NightShiftOverride>()
-                .eq(NightShiftOverride::getStoreId, storeId)
-                .eq(NightShiftOverride::getScriptId, scriptId));
+        nightTierWriteSupport.deleteAll(storeId, scriptId);
         if (!chars.isEmpty()) {
             List<Long> charIds = chars.stream().map(ScriptCharacter::getCharacterId).collect(Collectors.toList());
             dmSkillMapper.delete(new LambdaQueryWrapper<DmSkill>()
@@ -405,12 +362,6 @@ public class ScriptServiceImpl implements ScriptService {
             throw new BusinessException(ErrorCode.SCRIPT_NOT_FOUND);
         }
         return script;
-    }
-
-    private NightShiftConfig findConfig(Long storeId, Long scriptId) {
-        return nightShiftConfigMapper.selectOne(new LambdaQueryWrapper<NightShiftConfig>()
-                .eq(NightShiftConfig::getStoreId, storeId)
-                .eq(NightShiftConfig::getScriptId, scriptId));
     }
 
     private void fillBasicFields(Script script, ScriptCreateRequest request) {
@@ -459,7 +410,7 @@ public class ScriptServiceImpl implements ScriptService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(),
                         "角色「" + name + "」缺少参与修仙平分标记");
             }
-            nightAllowanceCalculator.toCentsStrict(item.getRolePay());
+            nightTierCalculator.toCentsStrict(item.getRolePay());
         }
     }
 
@@ -495,7 +446,7 @@ public class ScriptServiceImpl implements ScriptService {
             sc.setRoleType(item.getRoleType());
             sc.setSortOrder(resolveSortOrder(item, order));
             sc.setAttrs(item.getAttrs() != null ? serializeAttrs(item.getAttrs()) : null);
-            sc.setRolePayCents(nightAllowanceCalculator.toCentsStrict(item.getRolePay()));
+            sc.setRolePayCents(nightTierCalculator.toCentsStrict(item.getRolePay()));
             sc.setNightEligible(item.getNightEligible());
             sc.setCreatedAt(now);
             sc.setUpdatedAt(now);
@@ -527,19 +478,6 @@ public class ScriptServiceImpl implements ScriptService {
         }
     }
 
-    private void applyConfig(NightShiftConfig config, NightShiftConfigRequest nc, int[] fees) {
-        config.setTier1Start(nc.getTier1Start());
-        config.setTier1End(nc.getTier1End());
-        config.setTier1Amount(fees[0]);
-        config.setTier2Start(nc.getTier2Start());
-        config.setTier2End(nc.getTier2End());
-        config.setTier2Amount(fees[1]);
-        config.setTier3Start(nc.getTier3Start());
-        config.setTier3End(nc.getTier3End());
-        config.setTier3Amount(fees[2]);
-        config.setRemark(nc.getRemark());
-    }
-
     private List<ScriptCharacter> loadCharacters(Long scriptId) {
         return scriptCharacterMapper.selectList(new LambdaQueryWrapper<ScriptCharacter>()
                 .eq(ScriptCharacter::getScriptId, scriptId)
@@ -547,23 +485,25 @@ public class ScriptServiceImpl implements ScriptService {
                 .orderByAsc(ScriptCharacter::getCharacterId));
     }
 
-    private ScriptResponse toResponse(Script script, List<ScriptCharacter> characters, NightShiftConfig config) {
+    private ScriptResponse toResponse(Script script, List<ScriptCharacter> characters,
+                                      List<ScriptNightTier> tiers) {
         ScriptResponse rsp = new ScriptResponse();
-        fillCommonFields(rsp, script, characters, config);
+        fillCommonFields(rsp, script, characters, tiers);
         return rsp;
     }
 
     private ScriptDetailResponse toDetailResponse(Script script, List<ScriptCharacter> characters,
-                                                  NightShiftConfig config) {
+                                                  List<ScriptNightTier> tiers) {
         ScriptDetailResponse rsp = new ScriptDetailResponse();
-        fillCommonFields(rsp, script, characters, config);
+        fillCommonFields(rsp, script, characters, tiers);
         rsp.setCharacters(characters.stream().map(this::toCharacterResponse).collect(Collectors.toList()));
-        rsp.setNightConfig(config != null ? toConfigResponse(config, script.getRowVersion()) : null);
+        rsp.setNightConfig(tiers != null && !tiers.isEmpty()
+                ? toNightConfigResponse(script.getScriptId(), tiers, script.getRowVersion()) : null);
         return rsp;
     }
 
     private void fillCommonFields(ScriptResponse rsp, Script script, List<ScriptCharacter> characters,
-                                  NightShiftConfig config) {
+                                  List<ScriptNightTier> tiers) {
         rsp.setScriptId(script.getScriptId());
         rsp.setStoreId(script.getStoreId());
         rsp.setName(script.getName());
@@ -591,7 +531,8 @@ public class ScriptServiceImpl implements ScriptService {
                 .filter(c -> Boolean.TRUE.equals(c.getNightEligible())).count();
         rsp.setCharacterCount(charCount);
         rsp.setNightEligibleCount(eligibleCount);
-        rsp.setNightConfigured(config != null);
+        boolean nightConfigured = tiers != null && !tiers.isEmpty();
+        rsp.setNightConfigured(nightConfigured);
 
         boolean priceMissing = characters != null && characters.stream()
                 .anyMatch(c -> c.getRolePayCents() == null || c.getRolePayCents() < 0);
@@ -602,8 +543,8 @@ public class ScriptServiceImpl implements ScriptService {
             reason = "未配置角色";
         } else if (priceMissing) {
             reason = "角色工资未配置";
-        } else if (config == null) {
-            reason = "请先配置本剧本的三档修仙规则";
+        } else if (!nightConfigured) {
+            reason = "请先配置本剧本的修仙档位";
         }
         rsp.setSchedulable(reason == null);
         rsp.setUnschedulableReason(reason);
@@ -623,24 +564,24 @@ public class ScriptServiceImpl implements ScriptService {
         return rsp;
     }
 
-    private NightShiftConfigResponse toConfigResponse(NightShiftConfig c, Integer rowVersion) {
-        NightShiftConfigResponse r = new NightShiftConfigResponse();
-        r.setConfigId(c.getConfigId());
-        r.setStoreId(c.getStoreId());
-        r.setScriptId(c.getScriptId());
-        r.setTier1Start(c.getTier1Start());
-        r.setTier1End(c.getTier1End());
-        r.setTier1Amount(MoneyUtil.centsToYuanStr(c.getTier1Amount() != null ? c.getTier1Amount() : 0));
-        r.setTier2Start(c.getTier2Start());
-        r.setTier2End(c.getTier2End());
-        r.setTier2Amount(MoneyUtil.centsToYuanStr(c.getTier2Amount() != null ? c.getTier2Amount() : 0));
-        r.setTier3Start(c.getTier3Start());
-        r.setTier3End(c.getTier3End());
-        r.setTier3Amount(MoneyUtil.centsToYuanStr(c.getTier3Amount() != null ? c.getTier3Amount() : 0));
-        r.setRemark(c.getRemark());
+    private NightConfigResponse toNightConfigResponse(Long scriptId, List<ScriptNightTier> tiers, Integer rowVersion) {
+        NightConfigResponse r = new NightConfigResponse();
+        r.setScriptId(scriptId);
+        r.setTiers(tiers.stream().map(this::toNightTierResponse).collect(Collectors.toList()));
         r.setRowVersion(rowVersion);
-        r.setCreatedAt(c.getCreatedAt());
-        r.setUpdatedAt(c.getUpdatedAt());
+        if (!tiers.isEmpty()) {
+            r.setCreatedAt(tiers.get(0).getCreatedAt());
+            r.setUpdatedAt(tiers.get(tiers.size() - 1).getUpdatedAt());
+        }
+        return r;
+    }
+
+    private NightTierResponse toNightTierResponse(ScriptNightTier t) {
+        NightTierResponse r = new NightTierResponse();
+        r.setTierNo(t.getTierNo());
+        r.setDayOffset(t.getDayOffset());
+        r.setStartTime(t.getStartTime());
+        r.setAmount(MoneyUtil.centsToYuanStr(t.getAmountCents() != null ? t.getAmountCents() : 0));
         return r;
     }
 

@@ -37,7 +37,10 @@ public enum ErrorCode {
     NIGHT_SHIFT_CONFIG_NOT_FOUND(3002, "修仙配置不存在"),
     ROLE_PRICE_REQUIRED(3003, "角色工资未配置"),
     NIGHT_RULE_INVALID(3004, "修仙规则无效"),
-    NIGHT_RULE_NOT_CONFIGURED(3005, "请先配置本剧本的三档修仙规则"),
+    NIGHT_RULE_NOT_CONFIGURED(3005, "请先配置本剧本的修仙规则"),
+    NIGHT_TIER_REQUIRED(3006, "修仙档位不完整"),
+    NIGHT_TIER_ORDER(3007, "修仙档位顺序无效"),
+    NIGHT_TIER_IN_USE(3008, "该档仍被特殊日覆盖引用"),
 
     // Schedule
     DM_NOT_FOUND(4001, "DM不存在"),
@@ -52,6 +55,9 @@ public enum ErrorCode {
     STALE_VERSION(4010, "数据版本已过期，请刷新后重试"),
     ROOM_CONFLICT(4011, "房间在该时段已被占用"),
     DM_SKILL_INVALID(4012, "角色技能配置无效"),
+    SKILL_ROLE_REQUIRED(4013, "所选剧本必须至少选择一个角色"),
+    SKILL_ROLE_MISMATCH(4014, "角色不属于所选剧本或已失效"),
+    SKILL_IN_USE(4015, "该角色技能仍被进行中或未来排班引用"),
 
     // Payroll
     PAYSLIP_NOT_FOUND(5001, "工资单不存在"),

@@ -30,6 +30,7 @@ public class DmStaff {
     private Integer status;
     private LocalDate joinedAt;
     private LocalDate leftAt;
+    private Integer rowVersion;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     @TableLogic
