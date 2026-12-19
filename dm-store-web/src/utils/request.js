@@ -39,7 +39,8 @@ request.interceptors.response.use(
       window.location.href = '/login'
       return Promise.reject(error)
     }
-    ElMessage.error(error.message || '网络错误')
+    const backendMsg = error.response?.data?.message
+    ElMessage.error(backendMsg || error.message || '网络错误')
     return Promise.reject(error)
   }
 )

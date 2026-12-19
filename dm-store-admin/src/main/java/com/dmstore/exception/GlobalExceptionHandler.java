@@ -25,6 +25,7 @@ public class GlobalExceptionHandler {
                 .map(err -> err.getField() + ": " + err.getDefaultMessage())
                 .reduce((a, b) -> a + "; " + b)
                 .orElse("参数校验失败");
+        log.warn("Request validation failed: {}", message);
         return ApiResult.error(400, message);
     }
 
