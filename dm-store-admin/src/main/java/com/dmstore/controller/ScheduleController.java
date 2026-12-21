@@ -5,9 +5,11 @@ import com.dmstore.dto.request.ActualEndRequest;
 import com.dmstore.dto.request.NightPreviewRequest;
 import com.dmstore.dto.request.ScheduleCreateRequest;
 import com.dmstore.dto.response.ApiResult;
+import com.dmstore.dto.response.CalendarLeaveDayResponse;
 import com.dmstore.dto.response.CharacterAvailableDmsResponse;
 import com.dmstore.dto.response.NightSummaryResponse;
 import com.dmstore.dto.response.ScheduleResponse;
+import com.dmstore.service.LeaveRecordService;
 import com.dmstore.service.ScheduleService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +34,7 @@ import java.util.List;
 public class ScheduleController {
 
     private final ScheduleService scheduleService;
+    private final LeaveRecordService leaveRecordService;
 
     /** 创建排班 */
     @PostMapping
@@ -82,6 +85,13 @@ public class ScheduleController {
     public ApiResult<List<ScheduleResponse>> calendar(@RequestParam int year,
                                                        @RequestParam int month) {
         return ApiResult.success(scheduleService.calendar(year, month));
+    }
+
+    /** 按月查询排班日历当天请假 DM 名单（仅日期、ID、姓名） */
+    @GetMapping("/calendar/leaves")
+    public ApiResult<List<CalendarLeaveDayResponse>> calendarLeaves(@RequestParam int year,
+                                                                     @RequestParam int month) {
+        return ApiResult.success(leaveRecordService.calendarLeaves(year, month));
     }
 
     /** 查询剧本所有角色的可用DM候选及不可用原因 */

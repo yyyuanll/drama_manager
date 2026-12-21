@@ -139,13 +139,26 @@
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="会演的剧本和角色">
-          <DmScriptSkillsEditor ref="skillsEditorRef" v-model="dialogForm.scriptSkills" />
-        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showCreateDialog = false">取消</el-button>
-        <el-button type="primary" :loading="dialogSaving" :disabled="dialogLoading" @click="handleDialogConfirm">确定</el-button>
+        <el-button
+          type="primary"
+          :loading="dialogSaving"
+          :disabled="dialogLoading || dialogSaving"
+          @click="handleDialogConfirm(false)"
+        >
+          保存
+        </el-button>
+        <el-button
+          type="primary"
+          plain
+          :loading="dialogSaving"
+          :disabled="dialogLoading || dialogSaving"
+          @click="handleDialogConfirm(true)"
+        >
+          保存并配置技能
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -160,7 +173,6 @@ import { getDmStaffs, getDmStaffDetail, createDmStaff, updateDmStaff, deleteDmSt
 import { DM_STATUS, EMPLOYMENT_TYPES } from '@/utils/constants'
 import { formatYuan, toYuanString } from '@/utils/money'
 import Pagination from '@/components/Pagination.vue'
-import DmScriptSkillsEditor from '@/components/DmScriptSkillsEditor.vue'
 
 const router = useRouter()
 
@@ -180,7 +192,6 @@ const editingId = ref(null)
 const dialogSaving = ref(false)
 const dialogLoading = ref(false)
 const dialogFormRef = ref(null)
-const skillsEditorRef = ref(null)
 const dialogForm = reactive({
   name: '',
   phone: '',
@@ -188,7 +199,6 @@ const dialogForm = reactive({
   status: 1,
   dailyBasePay: null,
   rowVersion: null,
-  scriptSkills: [],
 })
 
 const dialogRules = {
@@ -250,10 +260,6 @@ async function handleEdit(row) {
       status: d.status,
       dailyBasePay: d.dailyBasePay != null ? Number(d.dailyBasePay) : null,
       rowVersion: d.rowVersion,
-      scriptSkills: (d.scriptSkills || []).map((g) => ({
-        scriptId: g.scriptId,
-        characterIds: g.characterIds || [],
-      })),
     })
   } catch {
     showCreateDialog.value = false
@@ -273,7 +279,6 @@ function handleDialogClose() {
     status: 1,
     dailyBasePay: null,
     rowVersion: null,
-    scriptSkills: [],
   })
 }
 
@@ -287,14 +292,10 @@ async function handleDelete(row) {
   }
 }
 
-async function handleDialogConfirm() {
+async function handleDialogConfirm(goSkills = false) {
+  if (dialogSaving.value || dialogLoading.value) return
   const valid = await dialogFormRef.value.validate().catch(() => false)
   if (!valid) return
-  const skillsCheck = skillsEditorRef.value?.validate()
-  if (skillsCheck && !skillsCheck.valid) {
-    ElMessage.warning(skillsCheck.message)
-    return
-  }
   dialogSaving.value = true
   try {
     const payload = {
@@ -302,23 +303,33 @@ async function handleDialogConfirm() {
       phone: dialogForm.phone,
       employmentType: dialogForm.employmentType,
       dailyBasePay: dialogForm.dailyBasePay != null ? toYuanString(dialogForm.dailyBasePay) : null,
-      scriptSkills: dialogForm.scriptSkills.map((g) => ({
-        scriptId: g.scriptId,
-        characterIds: g.characterIds,
-      })),
     }
+    let targetId
     if (isEditing.value) {
       payload.rowVersion = dialogForm.rowVersion
       await updateDmStaff(editingId.value, payload)
+      targetId = editingId.value
       ElMessage.success('更新成功')
     } else {
-      await createDmStaff(payload)
+      const created = await createDmStaff(payload)
+      targetId = created?.dmId
       ElMessage.success('添加成功')
     }
     showCreateDialog.value = false
     fetchList()
+    if (goSkills) {
+      if (!targetId) {
+        ElMessage.warning('保存成功，请从 DM 详情继续配置技能')
+        return
+      }
+      try {
+        await router.push({ path: `/dm-staff/${targetId}`, query: { tab: 'skills' } })
+      } catch {
+        ElMessage.warning('已保存，但跳转失败，请从 DM 详情继续配置技能')
+      }
+    }
   } catch {
-    // handled by interceptor
+    // handled by interceptor；人员保存失败不跳转
   } finally {
     dialogSaving.value = false
   }

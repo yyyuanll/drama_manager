@@ -29,10 +29,15 @@ import com.dmstore.mapper.ScriptNightTierMapper;
 import com.dmstore.mapper.SeatLockRecordMapper;
 import com.dmstore.mapper.StoreMapper;
 import com.dmstore.service.PayrollService;
+import com.dmstore.service.support.DmSkillMatcher;
 import com.dmstore.service.support.NightAllowanceCalculator;
 import com.dmstore.service.support.NightTierCalculator;
 import com.dmstore.util.SecurityUtil;
 import com.dmstore.util.SnowflakeIdUtil;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -60,11 +65,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class ScheduleServiceImplTest {
+
+    @BeforeAll
+    static void initMybatisTableInfo() {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "test");
+        TableInfoHelper.initTableInfo(assistant, Schedule.class);
+        TableInfoHelper.initTableInfo(assistant, ScheduleCharacterAssignment.class);
+        TableInfoHelper.initTableInfo(assistant, DmSkill.class);
+        TableInfoHelper.initTableInfo(assistant, DmStaff.class);
+    }
 
     @Mock private ScheduleMapper scheduleMapper;
     @Mock private ScheduleCharacterAssignmentMapper assignmentMapper;
@@ -99,6 +116,7 @@ class ScheduleServiceImplTest {
     private static final Long CHAR_LEAD2 = 302L;
     private static final Long CHAR_SUPPORT = 303L;
     private static final Long CHAR_CAMEO = 304L;
+    private static final LocalDate DATE_7_09 = LocalDate.of(2026, 7, 9);
     private static final LocalDate DATE_7_10 = LocalDate.of(2026, 7, 10);
     private static final LocalDate DATE_7_11 = LocalDate.of(2026, 7, 11);
 
@@ -114,7 +132,7 @@ class ScheduleServiceImplTest {
                 scheduleMapper, assignmentMapper, scheduleEndLogMapper, dmStaffMapper, scriptMapper,
                 scriptCharacterMapper, leaveRecordMapper, dmSkillMapper, scriptNightTierMapper,
                 seatLockRecordMapper, storeMapper, payslipMapper, payrollService, calculator,
-                nightTierCalculator, securityUtil, snowflakeIdUtil, fixed);
+                nightTierCalculator, new DmSkillMatcher(dmSkillMapper), securityUtil, snowflakeIdUtil, fixed);
 
         dmA = buildDm(DM_A_ID, "A", 1);
         dmB = buildDm(DM_B_ID, "B", 1);
@@ -417,6 +435,127 @@ class ScheduleServiceImplTest {
                 .containsExactlyInAnyOrder(DM_B_ID, DM_C_ID);
     }
 
+    // ========== 整本技能 / 在职边界 / 已取消场次 ==========
+
+    @Test
+    void wholeBookSkill_allowsBothLeadsForSameDm() {
+        when(dmSkillMapper.selectList(any())).thenReturn(List.of(wholeBookSkill(DM_A_ID)));
+        ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
+                List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_A_ID)));
+        ScheduleResponse resp = scheduleService.create(req);
+        assertThat(resp.getCharacterAssignments()).hasSize(2);
+        assertThat(resp.getCharacterAssignments()).allMatch(a -> a.getDmId().equals(DM_A_ID));
+    }
+
+    @Test
+    void wholeBookSkill_updateAlsoRechecksAndSucceeds() {
+        Schedule existing = existingSchedule();
+        existing.setStatus(2);
+        existing.setRowVersion(0);
+        when(scheduleMapper.lockById(STORE_ID, 500L)).thenReturn(existing);
+        when(scheduleMapper.selectById(any())).thenReturn(existing);
+        when(scheduleMapper.update(any(), any())).thenReturn(1);
+        when(dmSkillMapper.selectList(any())).thenReturn(List.of(wholeBookSkill(DM_A_ID)));
+        ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
+                List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_A_ID)));
+        req.setRowVersion(0);
+        ScheduleResponse resp = scheduleService.update(500L, req);
+        assertThat(resp.getCharacterAssignments()).hasSize(2);
+    }
+
+    @Test
+    void unauthorizedRoleForDm_rejectedOnCreate() {
+        when(dmSkillMapper.selectList(any())).thenReturn(List.of(wholeBookSkill(DM_A_ID)));
+        ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
+                List.of(assign(CHAR_LEAD1, DM_B_ID), assign(CHAR_LEAD2, DM_A_ID)));
+        assertThatThrownBy(() -> scheduleService.create(req))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode())
+                        .isEqualTo(ErrorCode.DM_NOT_AVAILABLE.getCode()));
+    }
+
+    @Test
+    void employmentDateBoundariesSharedWithCandidates() {
+        when(dmSkillMapper.selectList(any())).thenReturn(bothLeadSkills());
+
+        // 入职日为空：拒绝（不扩大范围）
+        dmA.setJoinedAt(null);
+        when(dmStaffMapper.selectBatchIds(anyCollection()))
+                .thenReturn(List.of(dmA, dmB, dmC));
+        ScheduleCreateRequest nullJoined = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
+                List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
+        assertThatThrownBy(() -> scheduleService.create(nullJoined))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode())
+                        .isEqualTo(ErrorCode.DM_NOT_AVAILABLE.getCode()));
+
+        // 入职日晚于开场日：拒绝
+        dmA.setJoinedAt(DATE_7_11);
+        assertThatThrownBy(() -> scheduleService.create(nullJoined))
+                .isInstanceOf(BusinessException.class);
+
+        // 入职日当天可排
+        dmA.setJoinedAt(DATE_7_10);
+        assertThatCode(() -> scheduleService.create(nullJoined)).doesNotThrowAnyException();
+
+        // 离职日早于开场日：拒绝；离职日当天可排
+        dmA.setLeftAt(DATE_7_09);
+        assertThatThrownBy(() -> scheduleService.create(nullJoined))
+                .isInstanceOf(BusinessException.class);
+        dmA.setLeftAt(DATE_7_10);
+        assertThatCode(() -> scheduleService.create(nullJoined)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void updateRechecksSkillsFromDbAndRejectsWhenRevoked() {
+        Schedule existing = existingSchedule();
+        when(scheduleMapper.lockById(STORE_ID, 500L)).thenReturn(existing);
+        when(dmSkillMapper.selectList(any())).thenReturn(Collections.emptyList());
+        ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
+                List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
+        req.setRowVersion(0);
+        assertThatThrownBy(() -> scheduleService.update(500L, req))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode())
+                        .isEqualTo(ErrorCode.DM_NOT_AVAILABLE.getCode()));
+        verify(scheduleMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void updateCancelledSchedule_rejectedWithoutWrites() {
+        Schedule cancelled = existingSchedule();
+        cancelled.setStatus(5);
+        cancelled.setRowVersion(3);
+        when(scheduleMapper.lockById(STORE_ID, 500L)).thenReturn(cancelled);
+        ScheduleCreateRequest req = buildRequest(DATE_7_10, DATE_7_10, LocalTime.of(14, 0), LocalTime.of(17, 0),
+                List.of(assign(CHAR_LEAD1, DM_A_ID), assign(CHAR_LEAD2, DM_B_ID)));
+        req.setRowVersion(3);
+        assertThatThrownBy(() -> scheduleService.update(500L, req))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode())
+                        .isEqualTo(ErrorCode.CONFLICT.getCode()));
+        verify(scheduleMapper, never()).update(any(), any());
+        verify(assignmentMapper, never()).insert(any(ScheduleCharacterAssignment.class));
+    }
+
+    private Schedule existingSchedule() {
+        Schedule s = new Schedule();
+        s.setScheduleId(500L);
+        s.setStoreId(STORE_ID);
+        s.setScriptId(SCRIPT_ID);
+        s.setScheduleDate(DATE_7_10);
+        s.setStartTime(LocalTime.of(14, 0));
+        s.setEndDate(DATE_7_10);
+        s.setEndTime(LocalTime.of(17, 0));
+        s.setPlayerCount(6);
+        s.setScriptNameSnapshot("X");
+        s.setStatus(2);
+        s.setRowVersion(0);
+        s.setNightExtra(0);
+        s.setIsNightShift(0);
+        return s;
+    }
+
     // ========== 辅助 ==========
 
     private List<DmSkill> bothLeadSkills() {
@@ -470,7 +609,19 @@ class ScheduleServiceImplTest {
         dm.setStoreId(STORE_ID);
         dm.setName(name);
         dm.setStatus(status);
+        dm.setJoinedAt(LocalDate.of(2026, 1, 1));
         return dm;
+    }
+
+    private DmSkill wholeBookSkill(Long dmId) {
+        DmSkill s = new DmSkill();
+        s.setSkillId(100L + dmId);
+        s.setDmId(dmId);
+        s.setSkillType(2);
+        s.setRefId(SCRIPT_ID);
+        s.setCharacterId(null);
+        s.setProficiency(4);
+        return s;
     }
 
     private ScriptCharacter buildChar(Long charId, String name, int roleType, int payCents, boolean eligible) {

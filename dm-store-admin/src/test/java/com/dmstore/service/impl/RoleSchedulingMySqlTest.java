@@ -1,8 +1,16 @@
 package com.dmstore.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.dmstore.entity.DmSkill;
+import com.dmstore.mapper.DmSkillMapper;
+import com.dmstore.service.support.DmSkillMatcher;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -13,6 +21,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -225,6 +234,67 @@ class RoleSchedulingMySqlTest {
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 id, STORE, SCRIPT, LocalDate.parse(date), java.sql.Time.valueOf(start),
                 LocalDate.parse(endDate), java.sql.Time.valueOf(end), 6, "并发本", "{}", 1, 0, 1L, 0);
+    }
+
+    // E01：真实 MyBatis-Plus Mapper + LambdaQueryWrapper 验证整本 character_id=NULL、
+    // 具体角色覆盖整本、类型 1 不参与、软删技能不产生资格、不生成派生技能
+    @Test
+    void E01_dmSkillMapperWholeBookSpecificSoftDeleteIntegration() throws Exception {
+        try (Connection c = open()) {
+            c.setAutoCommit(false);
+            try (Statement st = c.createStatement()) {
+                st.executeUpdate("DELETE FROM dm_skill WHERE dm_id=" + DM);
+            }
+            // 整本（character_id=NULL）2 星
+            exec(c, "INSERT INTO dm_skill(skill_id,dm_id,skill_type,ref_id,ref_name,proficiency,character_id,deleted) " +
+                            "VALUES(?,?,?,?,?,?,?,?)",
+                    900401L, DM, 2, SCRIPT, "并发本", 2, null, 0);
+            // 具体角色船长 4 星（覆盖整本的 2 星）
+            exec(c, "INSERT INTO dm_skill(skill_id,dm_id,skill_type,ref_id,ref_name,proficiency,character_id,deleted) " +
+                            "VALUES(?,?,?,?,?,?,?,?)",
+                    900402L, DM, 3, SCRIPT, "主角", 4, CHAR_LEAD, 0);
+            // 类型 1 即使 ref_id 恰好等于剧本 ID 也不参与
+            exec(c, "INSERT INTO dm_skill(skill_id,dm_id,skill_type,ref_id,ref_name,proficiency,character_id,deleted) " +
+                            "VALUES(?,?,?,?,?,?,?,?)",
+                    900403L, DM, 1, SCRIPT, "推理", 3, null, 0);
+            // 软删除的具体角色技能不产生资格
+            exec(c, "INSERT INTO dm_skill(skill_id,dm_id,skill_type,ref_id,ref_name,proficiency,character_id,deleted) " +
+                            "VALUES(?,?,?,?,?,?,?,?)",
+                    900404L, DM, 3, SCRIPT, "配角", 3, CHAR_SUPPORT, 1);
+            c.commit();
+        }
+
+        DriverManagerDataSource ds = new DriverManagerDataSource(url, user, password);
+        MybatisSqlSessionFactoryBean factoryBean = new MybatisSqlSessionFactoryBean();
+        factoryBean.setDataSource(ds);
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        configuration.addMapper(DmSkillMapper.class);
+        factoryBean.setConfiguration(configuration);
+        SqlSessionFactory factory = factoryBean.getObject();
+        try (SqlSession session = factory.openSession(true)) {
+            DmSkillMapper mapper = session.getMapper(DmSkillMapper.class);
+            DmSkillMatcher matcher = new DmSkillMatcher(mapper);
+            List<DmSkill> skills = matcher.loadEffectiveSkills(
+                    STORE, SCRIPT, List.of(DM), List.of(CHAR_LEAD, CHAR_SUPPORT));
+            assertThat(skills).hasSize(2);
+            assertThat(skills).extracting(DmSkill::getSkillType)
+                    .containsExactlyInAnyOrder(2, 3);
+
+            Map<Long, Map<Long, Integer>> matrix = matcher.buildMatrix(skills, List.of(CHAR_LEAD, CHAR_SUPPORT));
+            assertThat(matrix.get(CHAR_LEAD).get(DM)).isEqualTo(4);   // 具体角色覆盖整本
+            assertThat(matrix.get(CHAR_SUPPORT).get(DM)).isEqualTo(2); // 整本动态覆盖，软删角色技能不生效
+
+            try (PreparedStatement ps = session.getConnection().prepareStatement(
+                    "SELECT COUNT(*) FROM dm_skill WHERE dm_id=? AND deleted=0")) {
+                ps.setLong(1, DM);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    // 查询不生成派生行：仍只有主动写入的 3 条有效记录
+                    assertThat(rs.getInt(1)).isEqualTo(3);
+                }
+            }
+        }
     }
 
     /** 半开区间 [start, end) 时间窗口冲突计数（仅按排班时间窗，不含角色分配） */

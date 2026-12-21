@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dmstore.mapper.LeaveRecordMapper">
+
+    <select id="selectCalendarLeaves" resultType="com.dmstore.dto.LeaveCalendarRow">
+        SELECT l.dm_id, d.name AS dm_name, l.start_date, l.end_date, l.start_time, l.end_time
+        FROM leave_record l
+        JOIN dm_staff d ON d.dm_id = l.dm_id AND d.store_id = l.store_id AND d.deleted = 0
+        WHERE l.store_id = #{storeId} AND l.deleted = 0 AND l.status = #{active}
+          AND l.start_date &lt; #{nextMonthStart} AND l.end_date &gt;= #{firstDay}
+        ORDER BY l.dm_id, l.start_date, l.leave_id
+    </select>
+</mapper>

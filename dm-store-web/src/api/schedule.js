@@ -8,6 +8,10 @@ export function getScheduleCalendar(params) {
   return request.get('/schedules/calendar', { params })
 }
 
+export function getScheduleCalendarLeaves(params) {
+  return request.get('/schedules/calendar/leaves', { params })
+}
+
 export function createSchedule(data) {
   return request.post('/schedules', data)
 }
@@ -46,6 +50,10 @@ export function deleteDmStaff(id) {
 
 export function addDmSkill(dmId, data) {
   return request.post(`/dm-staff/${dmId}/skills`, data)
+}
+
+export function addDmSkillBatch(dmId, data) {
+  return request.post(`/dm-staff/${dmId}/skills/batch`, data)
 }
 
 export function removeDmSkill(dmId, skillId) {

@@ -2,10 +2,12 @@ package com.dmstore.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.dmstore.dto.request.LeaveCreateRequest;
+import com.dmstore.dto.response.CalendarLeaveDayResponse;
 import com.dmstore.dto.response.LeaveResponse;
 import com.dmstore.entity.LeaveRecord;
 
 import java.time.LocalDate;
+import java.util.List;
 
 public interface LeaveRecordService {
 
@@ -24,4 +26,7 @@ public interface LeaveRecordService {
 
     /** 根据ID查询 */
     LeaveRecord getById(Long leaveId);
+
+    /** 排班日历月度请假名单（仅当前登录门店，一个月内按日分组） */
+    List<CalendarLeaveDayResponse> calendarLeaves(int year, int month);
 }

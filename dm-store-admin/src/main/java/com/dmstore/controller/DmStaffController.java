@@ -1,6 +1,7 @@
 package com.dmstore.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.dmstore.dto.request.DmSkillBatchRequest;
 import com.dmstore.dto.request.DmSkillRequest;
 import com.dmstore.dto.request.DmStaffCreateRequest;
 import com.dmstore.dto.response.ApiResult;
@@ -67,6 +68,13 @@ public class DmStaffController {
     public ApiResult<DmSkillResponse> addSkill(@PathVariable("id") Long dmId,
                                                 @Valid @RequestBody DmSkillRequest request) {
         return ApiResult.success(dmStaffService.addSkill(dmId, request));
+    }
+
+    /** 批量新增具体角色技能 */
+    @PostMapping("/{id}/skills/batch")
+    public ApiResult<List<DmSkillResponse>> addSkillBatch(@PathVariable("id") Long dmId,
+                                                          @Valid @RequestBody DmSkillBatchRequest request) {
+        return ApiResult.success(dmStaffService.addSkillBatch(dmId, request));
     }
 
     /** 移除DM技能 */

@@ -322,6 +322,15 @@ public class ScriptServiceImpl implements ScriptService {
         if (script == null) {
             throw new BusinessException(ErrorCode.SCRIPT_NOT_FOUND);
         }
+        LocalDateTime asOf = LocalDateTime.now(clock);
+        List<Schedule> blocking = scheduleMapper.selectBlockingSchedulesForScript(storeId, scriptId, asOf);
+        if (blocking != null && !blocking.isEmpty()) {
+            String detail = blocking.stream()
+                    .map(s -> String.valueOf(s.getScheduleId()))
+                    .distinct().collect(Collectors.joining(","));
+            throw new BusinessException(ErrorCode.CONFLICT.getCode(),
+                    "该剧本仍有进行中或未来的排班（排班ID: " + detail + "），请先改排或取消后再删除");
+        }
         List<ScriptCharacter> chars = loadCharacters(scriptId);
         scriptMapper.deleteById(scriptId);
         scriptCharacterMapper.delete(new LambdaQueryWrapper<ScriptCharacter>()

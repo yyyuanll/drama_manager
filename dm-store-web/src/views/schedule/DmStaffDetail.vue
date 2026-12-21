@@ -14,7 +14,7 @@
         </div>
       </template>
 
-      <el-tabs v-model="activeTab">
+      <el-tabs v-model="activeTab" :before-leave="handleBeforeLeave" @tab-change="onTabChange">
         <el-tab-pane label="基本信息" name="info">
           <template v-if="!isEditing">
             <el-descriptions :column="2" border>
@@ -79,9 +79,6 @@
               <el-form-item label="日基础薪资(元)" prop="dailyBasePay">
                 <el-input-number v-model="form.dailyBasePay" :min="0" :precision="2" style="width: 100%" />
               </el-form-item>
-              <el-form-item label="会演的剧本和角色">
-                <DmScriptSkillsEditor ref="skillsEditorRef" v-model="form.scriptSkills" />
-              </el-form-item>
             </el-form>
           </template>
         </el-tab-pane>
@@ -96,30 +93,47 @@
                 <el-tag>{{ DM_SKILL_TYPES[skill.skillType] || skill.skillType }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="关联内容" min-width="200">
+            <el-table-column label="关联内容" min-width="260">
               <template #default="{ row: skill }">
-                <template v-if="skill.skillType === 3 && skill.characterId">
-                  角色: {{ skill.refName }} (剧本: {{ skill.scriptName || skill.refId }})
+                <template v-if="skill.skillType === 2">
+                  《{{ skill.refName || skill.refId }}》· 全部角色
+                </template>
+                <template v-else-if="skill.skillType === 3 && skill.characterId">
+                  角色: {{ skill.refName }}
+                  <span class="sub-text">(剧本: {{ skill.scriptName || skill.refId }})</span>
+                  <el-tag
+                    v-if="coveredByWholeBook(skill)"
+                    size="small"
+                    type="info"
+                    class="cover-tag"
+                  >
+                    也是整本技能覆盖的角色
+                  </el-tag>
                 </template>
                 <template v-else>
                   {{ skill.refName || skill.refId || '-' }}
                 </template>
               </template>
             </el-table-column>
-            <el-table-column label="熟练度" width="180">
+            <el-table-column label="熟练度" width="220">
               <template #default="{ row: skill }">
                 <el-progress
-                  :percentage="(skill.proficiency || 0) * 20"
+                  :percentage="proficiencyPercent(skill)"
                   :stroke-width="16"
                   :text-inside="true"
                 >
-                  <span>{{ '⭐'.repeat(skill.proficiency || 0) }}</span>
+                  <span>{{ '⭐'.repeat(Math.min(Math.max(skill.proficiency || 0, 0), 4)) }}</span>
                 </el-progress>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="80">
               <template #default="{ row: skill }">
-                <el-popconfirm title="确定删除该技能？" @confirm="handleRemoveSkill(skill)">
+                <el-popconfirm
+                  :title="deleteSkillConfirmTitle(skill)"
+                  confirm-button-text="确定"
+                  cancel-button-text="取消"
+                  @confirm="handleRemoveSkill(skill)"
+                >
                   <template #reference>
                     <el-button link type="danger" size="small">删除</el-button>
                   </template>
@@ -161,11 +175,12 @@
       </el-tabs>
     </el-card>
 
-    <!-- Add Skill Dialog -->
+    <!-- Add Skill Dialog（唯一可新增技能入口） -->
     <el-dialog
       v-model="showAddSkill"
       title="添加技能"
-      width="500px"
+      width="760px"
+      destroy-on-close
       @close="handleSkillDialogClose"
     >
       <el-form ref="skillFormRef" :model="skillForm" :rules="skillRules" label-width="100px">
@@ -180,7 +195,7 @@
           </el-select>
         </el-form-item>
 
-        <!-- skillType=1: 剧本类型，选择类型 -->
+        <!-- skillType=1: 剧本类型 -->
         <template v-if="skillForm.skillType === 1">
           <el-form-item label="剧本类型" prop="refId">
             <el-select v-model="skillForm.refId" placeholder="请选择剧本类型" style="width: 100%" @change="onSkillScriptTypeChange">
@@ -192,67 +207,53 @@
               />
             </el-select>
           </el-form-item>
+          <el-form-item label="熟练度" prop="proficiency">
+            <el-rate v-model="skillForm.proficiency" :max="4" :texts="PROFICIENCY_TEXTS" show-text />
+          </el-form-item>
         </template>
 
-        <!-- skillType=2: 具体剧本，选择剧本 -->
-        <template v-if="skillForm.skillType === 2">
+        <!-- skillType=2: 具体剧本（全角色） -->
+        <template v-else-if="skillForm.skillType === 2">
           <el-form-item label="关联剧本" prop="refId">
             <el-select
-              v-model="skillForm.refId"
+              :model-value="skillForm.refId"
               placeholder="请选择剧本"
               filterable
+              remote
+              clearable
+              :remote-method="searchScripts"
+              :loading="scriptLoading"
               style="width: 100%"
-              @change="onSkillScriptChange"
+              @update:model-value="onType2ScriptChange"
             >
               <el-option
-                v-for="s in scriptOptions"
+                v-for="s in displayScriptOptions"
                 :key="s.scriptId"
                 :label="s.name"
                 :value="s.scriptId"
               />
+              <el-option
+                v-if="scriptHasMore"
+                :value="LOAD_MORE_VALUE"
+                :label="scriptLoading ? '加载中...' : '加载更多'"
+              />
             </el-select>
+            <div class="hint">保存即会演该剧本全部角色（含后续新增角色），无需逐个勾选。</div>
+          </el-form-item>
+          <el-form-item label="熟练度" prop="proficiency">
+            <el-rate v-model="skillForm.proficiency" :max="4" :texts="PROFICIENCY_TEXTS" show-text />
           </el-form-item>
         </template>
 
-        <!-- skillType=3: 具体角色，先选剧本再选角色 -->
-        <template v-if="skillForm.skillType === 3">
-          <el-form-item label="关联剧本" prop="refId">
-            <el-select
-              v-model="skillForm.refId"
-              placeholder="请选择剧本"
-              filterable
-              style="width: 100%"
-              @change="onSkillScriptChange"
-            >
-              <el-option
-                v-for="s in scriptOptions"
-                :key="s.scriptId"
-                :label="s.name"
-                :value="s.scriptId"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="关联角色" prop="characterId">
-            <el-select
-              v-model="skillForm.characterId"
-              placeholder="请选择角色"
-              filterable
-              style="width: 100%"
-              :disabled="!skillForm.refId"
-            >
-              <el-option
-                v-for="c in skillCharacterOptions"
-                :key="c.characterId"
-                :label="`${c.name} (${CHARACTER_ROLE_TYPES[c.roleType]})`"
-                :value="c.characterId"
-              />
-            </el-select>
+        <!-- skillType=3: 具体角色（部分角色）批量多选 -->
+        <template v-else-if="skillForm.skillType === 3">
+          <el-form-item label="角色技能">
+            <DmScriptSkillsEditor
+              ref="skillsEditorRef"
+              :existing-skills="staff.skills || []"
+            />
           </el-form-item>
         </template>
-
-        <el-form-item label="熟练度" prop="proficiency">
-          <el-rate v-model="skillForm.proficiency" :max="4" show-text />
-        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showAddSkill = false">取消</el-button>
@@ -263,24 +264,42 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
-import { getDmStaffDetail, updateDmStaff, addDmSkill, removeDmSkill } from '@/api/schedule'
-import { getSchedules } from '@/api/schedule'
-import { getScripts, getScriptDetail } from '@/api/script'
-import { DM_STATUS, EMPLOYMENT_TYPES, SCHEDULE_STATUS, DM_SKILL_TYPES, CHARACTER_ROLE_TYPES, SCRIPT_TYPES } from '@/utils/constants'
+import {
+  getDmStaffDetail,
+  updateDmStaff,
+  addDmSkill,
+  addDmSkillBatch,
+  removeDmSkill,
+  getSchedules,
+} from '@/api/schedule'
+import { getScripts } from '@/api/script'
+import {
+  DM_STATUS,
+  EMPLOYMENT_TYPES,
+  SCHEDULE_STATUS,
+  DM_SKILL_TYPES,
+  SCRIPT_TYPES,
+} from '@/utils/constants'
 import { formatYuan, toYuanString } from '@/utils/money'
 import DmScriptSkillsEditor from '@/components/DmScriptSkillsEditor.vue'
 
 const route = useRoute()
+const router = useRouter()
+
+const LOAD_MORE_VALUE = '__LOAD_MORE__'
+const PROFICIENCY_TEXTS = ['', '初学', '熟悉', '精通', '专家']
+const SCRIPT_PAGE_SIZE = 20
+
 const formRef = ref(null)
 const skillsEditorRef = ref(null)
 
 const loading = ref(false)
 const saving = ref(false)
-const activeTab = ref('info')
+const activeTab = ref(route.query.tab === 'skills' ? 'skills' : 'info')
 const isEditing = ref(false)
 const staff = ref({})
 const scheduleHistory = ref([])
@@ -296,8 +315,6 @@ const rules = {
 const showAddSkill = ref(false)
 const skillSaving = ref(false)
 const skillFormRef = ref(null)
-const scriptOptions = ref([])
-const skillCharacterOptions = ref([])
 
 const skillForm = reactive({
   skillType: null,
@@ -309,12 +326,60 @@ const skillForm = reactive({
 
 const skillRules = {
   skillType: [{ required: true, message: '请选择技能类型', trigger: 'change' }],
-  proficiency: [{ required: true, message: '请选择熟练度', trigger: 'change' }],
 }
+
+// Type 2 script remote search + pagination
+const scriptOptions = ref([])
+const scriptLoading = ref(false)
+const scriptHasMore = ref(false)
+const scriptPage = ref(1)
+const scriptKeyword = ref('')
+let scriptReqToken = 0
+
+const displayScriptOptions = computed(() => {
+  const list = [...scriptOptions.value]
+  if (
+    skillForm.refId &&
+    skillForm.refId !== LOAD_MORE_VALUE &&
+    !list.some((s) => String(s.scriptId) === String(skillForm.refId))
+  ) {
+    list.push({ scriptId: skillForm.refId, name: skillForm.refName || String(skillForm.refId) })
+  }
+  return list
+})
 
 function scheduleStatusType(status) {
   const map = { 1: 'info', 2: 'primary', 3: 'warning', 4: 'success', 5: 'danger' }
   return map[status] || 'info'
+}
+
+function proficiencyPercent(skill) {
+  const prof = Math.min(Math.max(Number(skill.proficiency || 0), 0), 4)
+  return prof * 25
+}
+
+function coveredByWholeBook(skill) {
+  if (Number(skill.skillType) !== 3) return false
+  return (staff.value.skills || []).some(
+    (s) => Number(s.skillType) === 2 && String(s.refId) === String(skill.refId)
+  )
+}
+
+function deleteSkillConfirmTitle(skill) {
+  if (Number(skill.skillType) === 2) {
+    const remaining = (staff.value.skills || []).filter(
+      (s) => Number(s.skillType) === 3 && String(s.refId) === String(skill.refId)
+    )
+    if (remaining.length) {
+      const names = remaining.map((s) => s.refName).filter(Boolean).join('、')
+      return `移除后仍保留单独登记的角色：${names}，确定移除整本技能？`
+    }
+    return `确定移除《${skill.refName || skill.refId}》· 全部角色技能？`
+  }
+  if (Number(skill.skillType) === 3 && coveredByWholeBook(skill)) {
+    return '该角色仍可通过整本技能入选，确定删除此单独角色技能？'
+  }
+  return '确定删除该技能？'
 }
 
 async function fetchDetail() {
@@ -337,15 +402,6 @@ async function fetchScheduleHistory() {
   }
 }
 
-async function loadScripts() {
-  try {
-    const res = await getScripts({ page: 1, size: 999, status: 1 })
-    scriptOptions.value = res.records || []
-  } catch {
-    scriptOptions.value = []
-  }
-}
-
 function enterEdit() {
   Object.assign(form, {
     name: staff.value.name || '',
@@ -354,10 +410,6 @@ function enterEdit() {
     status: staff.value.status,
     dailyBasePay: staff.value.dailyBasePay != null ? Number(staff.value.dailyBasePay) : null,
     rowVersion: staff.value.rowVersion,
-    scriptSkills: (staff.value.scriptSkills || []).map((g) => ({
-      scriptId: g.scriptId,
-      characterIds: g.characterIds || [],
-    })),
   })
   isEditing.value = true
 }
@@ -365,117 +417,223 @@ function enterEdit() {
 function cancelEdit() {
   isEditing.value = false
   Object.keys(form).forEach((k) => delete form[k])
+  formRef.value?.clearValidate?.()
 }
 
-async function handleSave() {
+async function performSave() {
   const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
-  const skillsCheck = skillsEditorRef.value?.validate()
-  if (skillsCheck && !skillsCheck.valid) {
-    ElMessage.warning(skillsCheck.message)
-    return
-  }
+  if (!valid) return false
   saving.value = true
   try {
+    // 字段白名单：完全省略 skills / scriptSkills
     const payload = {
       name: form.name.trim(),
       phone: form.phone,
       employmentType: form.employmentType,
       dailyBasePay: form.dailyBasePay != null ? toYuanString(form.dailyBasePay) : null,
       rowVersion: form.rowVersion,
-      scriptSkills: form.scriptSkills.map((g) => ({
-        scriptId: g.scriptId,
-        characterIds: g.characterIds,
-      })),
     }
     await updateDmStaff(route.params.id, payload)
     ElMessage.success('保存成功')
     isEditing.value = false
-    fetchDetail()
+    Object.keys(form).forEach((k) => delete form[k])
+    await fetchDetail()
+    return true
   } catch {
-    // handled by interceptor
+    return false
   } finally {
     saving.value = false
   }
+}
+
+async function handleSave() {
+  await performSave()
+}
+
+async function handleBeforeLeave(activeName, oldActiveName) {
+  if (oldActiveName !== 'info' || activeName === 'info' || !isEditing.value) {
+    return true
+  }
+  try {
+    await ElMessageBox.confirm('基本信息尚未保存，是否保存后切换？', '未保存提醒', {
+      distinguishCancelAndClose: true,
+      confirmButtonText: '保存',
+      cancelButtonText: '放弃',
+      type: 'warning',
+    })
+  } catch (action) {
+    if (action === 'cancel') {
+      cancelEdit()
+      return true
+    }
+    return false
+  }
+  return await performSave()
+}
+
+function onTabChange(name) {
+  const current = route.query.tab === 'skills' ? 'skills' : 'info'
+  if (name !== current) {
+    const query = { ...route.query }
+    if (name === 'skills') {
+      query.tab = 'skills'
+    } else {
+      delete query.tab
+    }
+    router.replace({ path: route.path, query }).catch(() => {})
+  }
+}
+
+// ========== 技能弹窗 ==========
+
+async function fetchScriptsPage({ keyword = '', page = 1, append = false } = {}) {
+  if (append) {
+    if (scriptLoading.value || !scriptHasMore.value) return
+  } else {
+    scriptKeyword.value = keyword || ''
+    scriptPage.value = 1
+  }
+  const token = append ? scriptReqToken : ++scriptReqToken
+  scriptLoading.value = true
+  try {
+    const res = await getScripts({
+      page,
+      size: SCRIPT_PAGE_SIZE,
+      status: 1,
+      keyword: keyword || undefined,
+    })
+    if (token !== scriptReqToken) return
+    const records = res.records || []
+    if (append) {
+      if (keyword !== scriptKeyword.value) return
+      const seen = new Set(scriptOptions.value.map((s) => String(s.scriptId)))
+      scriptOptions.value = [...scriptOptions.value, ...records.filter((s) => !seen.has(String(s.scriptId)))]
+    } else {
+      scriptOptions.value = records
+    }
+    scriptPage.value = page
+    scriptHasMore.value = scriptOptions.value.length < Number(res.total || 0)
+  } catch {
+    if (token === scriptReqToken && !append) {
+      scriptOptions.value = []
+      scriptHasMore.value = false
+    }
+  } finally {
+    if (token === scriptReqToken) scriptLoading.value = false
+  }
+}
+
+function searchScripts(keyword) {
+  fetchScriptsPage({ keyword, page: 1, append: false })
+}
+
+function loadMoreScripts() {
+  fetchScriptsPage({ keyword: scriptKeyword.value, page: scriptPage.value + 1, append: true })
+}
+
+function onType2ScriptChange(v) {
+  if (v === LOAD_MORE_VALUE) {
+    loadMoreScripts()
+    return
+  }
+  skillForm.refId = v == null || v === '' ? null : v
+  const opt = displayScriptOptions.value.find((s) => String(s.scriptId) === String(v))
+  skillForm.refName = opt ? opt.name : ''
+  skillFormRef.value?.clearValidate?.('refId')
+}
+
+function onSkillScriptTypeChange(refId) {
+  skillForm.refName = SCRIPT_TYPES[refId] || ''
+  skillFormRef.value?.clearValidate?.('refId')
 }
 
 function onSkillTypeChange() {
   skillForm.refId = null
   skillForm.characterId = null
   skillForm.refName = ''
-  skillCharacterOptions.value = []
+  skillForm.proficiency = 0
+  skillFormRef.value?.clearValidate?.()
+  skillsEditorRef.value?.reset?.()
+  if (skillForm.skillType === 2 && scriptOptions.value.length === 0 && !scriptLoading.value) {
+    fetchScriptsPage({ keyword: '', page: 1, append: false })
+  }
 }
 
-function onSkillScriptTypeChange(refId) {
-  const label = SCRIPT_TYPES[refId] || ''
-  skillForm.refName = label
-}
-
-async function onSkillScriptChange(scriptId) {
-  skillForm.characterId = null
-  skillCharacterOptions.value = []
-  if (!scriptId) return
-
-  // 更新 refName
-  const script = scriptOptions.value.find((s) => s.scriptId === scriptId)
-  if (script) {
-    skillForm.refName = script.name
-  }
-
-  // 加载角色列表（skillType=3 需要）
-  if (skillForm.skillType === 3) {
-    try {
-      const detail = await getScriptDetail(scriptId)
-      skillCharacterOptions.value = detail.characters || []
-    } catch {
-      skillCharacterOptions.value = []
-    }
-  }
+function isValidProficiency() {
+  const p = Number(skillForm.proficiency)
+  return Number.isInteger(p) && p >= 1 && p <= 4
 }
 
 async function handleAddSkill() {
+  if (!skillForm.skillType) {
+    ElMessage.warning('请选择技能类型')
+    return
+  }
   const valid = await skillFormRef.value.validate().catch(() => false)
   if (!valid) return
 
-  // 额外校验
-  if (skillForm.skillType === 2 && !skillForm.refId) {
-    ElMessage.warning('请选择关联剧本')
+  if (skillForm.skillType === 3) {
+    const check = skillsEditorRef.value?.validate()
+    if (!check || !check.valid) {
+      ElMessage.warning(check?.message || '请完善角色技能')
+      return
+    }
+    const items = skillsEditorRef.value.buildItems()
+    if (!items.length) {
+      ElMessage.warning('请至少添加一个角色技能')
+      return
+    }
+    skillSaving.value = true
+    try {
+      await addDmSkillBatch(route.params.id, {
+        rowVersion: staff.value.rowVersion,
+        items,
+      })
+      ElMessage.success('技能添加成功')
+      showAddSkill.value = false
+      await fetchDetail()
+    } catch {
+      // handled by interceptor；整批失败不部分写入
+    } finally {
+      skillSaving.value = false
+    }
     return
   }
-  if (skillForm.skillType === 3) {
-    if (!skillForm.refId) {
-      ElMessage.warning('请选择关联剧本')
-      return
-    }
-    if (!skillForm.characterId) {
-      ElMessage.warning('请选择关联角色')
-      return
-    }
+
+  if (!skillForm.refId) {
+    ElMessage.warning(skillForm.skillType === 1 ? '请选择剧本类型' : '请选择关联剧本')
+    return
+  }
+  if (!isValidProficiency()) {
+    ElMessage.warning('请选择 1-4 星熟练度')
+    return
   }
 
   skillSaving.value = true
   try {
-    const body = {
-      skillType: skillForm.skillType,
-      proficiency: skillForm.proficiency,
-    }
+    let body
     if (skillForm.skillType === 1) {
-      body.refId = skillForm.refId
-      body.refName = SCRIPT_TYPES[skillForm.refId] || ''
-    } else if (skillForm.skillType === 2) {
-      body.refId = skillForm.refId
-      body.refName = skillForm.refName
-    } else if (skillForm.skillType === 3) {
-      body.refId = skillForm.refId
-      body.characterId = skillForm.characterId
-      // 找到角色名称
-      const char = skillCharacterOptions.value.find((c) => c.characterId === skillForm.characterId)
-      body.refName = char ? char.name : ''
+      body = {
+        skillType: 1,
+        refId: skillForm.refId,
+        refName: SCRIPT_TYPES[skillForm.refId] || skillForm.refName || '',
+        proficiency: Number(skillForm.proficiency),
+      }
+    } else {
+      const opt = displayScriptOptions.value.find(
+        (s) => String(s.scriptId) === String(skillForm.refId)
+      )
+      body = {
+        skillType: 2,
+        refId: skillForm.refId,
+        refName: opt ? opt.name : skillForm.refName || '',
+        proficiency: Number(skillForm.proficiency),
+      }
     }
     await addDmSkill(route.params.id, body)
     ElMessage.success('技能添加成功')
     showAddSkill.value = false
-    fetchDetail()
+    await fetchDetail()
   } catch {
     // handled by interceptor
   } finally {
@@ -487,21 +645,75 @@ async function handleRemoveSkill(skill) {
   try {
     await removeDmSkill(route.params.id, skill.skillId)
     ElMessage.success('技能已删除')
-    fetchDetail()
+    await fetchDetail()
   } catch {
     // handled by interceptor
   }
 }
 
 function handleSkillDialogClose() {
-  skillFormRef.value?.resetFields()
-  skillCharacterOptions.value = []
+  skillForm.skillType = null
+  skillForm.refId = null
+  skillForm.characterId = null
+  skillForm.refName = ''
+  skillForm.proficiency = 0
+  skillFormRef.value?.clearValidate?.()
+  skillsEditorRef.value?.reset?.()
 }
+
+function resetPageState() {
+  cancelEdit()
+  showAddSkill.value = false
+  handleSkillDialogClose()
+  staff.value = {}
+  scheduleHistory.value = []
+}
+
+watch(
+  () => route.params.id,
+  (id, oldId) => {
+    if (id && id !== oldId) {
+      resetPageState()
+      activeTab.value = route.query.tab === 'skills' ? 'skills' : 'info'
+      fetchDetail()
+      fetchScheduleHistory()
+    }
+  }
+)
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    const next = tab === 'skills' ? 'skills' : 'info'
+    if (next !== activeTab.value) {
+      activeTab.value = next
+    }
+  }
+)
 
 onMounted(() => {
   fetchDetail()
   fetchScheduleHistory()
-  loadScripts()
+  fetchScriptsPage({ keyword: '', page: 1, append: false })
+})
+
+onBeforeRouteLeave(async () => {
+  if (!isEditing.value) return true
+  try {
+    await ElMessageBox.confirm('基本信息尚未保存，是否保存后离开？', '未保存提醒', {
+      distinguishCancelAndClose: true,
+      confirmButtonText: '保存',
+      cancelButtonText: '放弃',
+      type: 'warning',
+    })
+  } catch (action) {
+    if (action === 'cancel') {
+      cancelEdit()
+      return true
+    }
+    return false
+  }
+  return await performSave()
 })
 </script>
 
@@ -518,5 +730,18 @@ onMounted(() => {
   color: #909399;
   text-align: center;
   padding: 40px 0;
+}
+.sub-text {
+  color: #909399;
+  font-size: 12px;
+  margin-left: 4px;
+}
+.cover-tag {
+  margin-left: 8px;
+}
+.hint {
+  color: #909399;
+  font-size: 12px;
+  margin-top: 4px;
 }
 </style>

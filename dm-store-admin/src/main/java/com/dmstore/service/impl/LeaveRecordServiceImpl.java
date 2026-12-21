@@ -2,7 +2,10 @@ package com.dmstore.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.dmstore.dto.LeaveCalendarRow;
 import com.dmstore.dto.request.LeaveCreateRequest;
+import com.dmstore.dto.response.CalendarLeaveDayResponse;
+import com.dmstore.dto.response.CalendarLeaveDmResponse;
 import com.dmstore.dto.response.LeaveResponse;
 import com.dmstore.entity.DmStaff;
 import com.dmstore.entity.LeaveRecord;
@@ -15,20 +18,29 @@ import com.dmstore.mapper.LeaveRecordMapper;
 import com.dmstore.mapper.ScheduleMapper;
 import com.dmstore.mapper.StoreMapper;
 import com.dmstore.service.LeaveRecordService;
+import com.dmstore.service.support.LeaveTimeSupport;
 import com.dmstore.util.SecurityUtil;
 import com.dmstore.util.SnowflakeIdUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class LeaveRecordServiceImpl implements LeaveRecordService {
@@ -45,12 +57,13 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
     @Transactional
     public LeaveRecord create(LeaveCreateRequest request) {
         Long storeId = securityUtil.getCurrentStoreId();
+        // 纯参数校验可先于加锁；锁必须在任何业务普通查询前取得
+        LocalDateTime[] interval = validateInterval(request);
+        storeMapper.lockStore(storeId);
         DmStaff staff = dmStaffMapper.selectById(request.getDmId());
         if (staff == null || !Objects.equals(staff.getStoreId(), storeId)) {
             throw new BusinessException(ErrorCode.DM_NOT_FOUND);
         }
-        LocalDateTime[] interval = validateInterval(request);
-        storeMapper.lockStore(storeId);
         checkScheduleConflict(storeId, request.getDmId(), interval[0], interval[1]);
 
         LeaveRecord record = new LeaveRecord();
@@ -75,6 +88,9 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
     @Transactional
     public LeaveRecord update(Long leaveId, LeaveCreateRequest request) {
         Long storeId = securityUtil.getCurrentStoreId();
+        LocalDateTime[] interval = validateInterval(request);
+        storeMapper.lockStore(storeId);
+        // 锁内重查记录与当前状态，避免编辑旧记录
         LeaveRecord record = leaveRecordMapper.selectById(leaveId);
         if (record == null || !Objects.equals(record.getStoreId(), storeId)) {
             throw new BusinessException(ErrorCode.LEAVE_NOT_FOUND);
@@ -86,8 +102,6 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
         if (staff == null || !Objects.equals(staff.getStoreId(), storeId)) {
             throw new BusinessException(ErrorCode.DM_NOT_FOUND);
         }
-        LocalDateTime[] interval = validateInterval(request);
-        storeMapper.lockStore(storeId);
         checkScheduleConflict(storeId, request.getDmId(), interval[0], interval[1]);
 
         record.setDmId(request.getDmId());
@@ -106,6 +120,7 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
     @Transactional
     public void delete(Long leaveId) {
         Long storeId = securityUtil.getCurrentStoreId();
+        storeMapper.lockStore(storeId);
         LeaveRecord record = leaveRecordMapper.selectById(leaveId);
         if (record == null || !Objects.equals(record.getStoreId(), storeId)) {
             throw new BusinessException(ErrorCode.LEAVE_NOT_FOUND);
@@ -161,6 +176,66 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
         return record;
     }
 
+    @Override
+    public List<CalendarLeaveDayResponse> calendarLeaves(int year, int month) {
+        YearMonth yearMonth;
+        try {
+            if (year < 1900 || year > 9999) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "年份无效");
+            }
+            yearMonth = YearMonth.of(year, month);
+        } catch (DateTimeException e) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "月份无效");
+        }
+        Long storeId = securityUtil.getCurrentStoreId();
+        LocalDate firstDay = yearMonth.atDay(1);
+        LocalDate nextMonthStart = yearMonth.plusMonths(1).atDay(1);
+        LocalDate lastDay = yearMonth.atEndOfMonth();
+
+        List<LeaveCalendarRow> rows = leaveRecordMapper.selectCalendarLeaves(
+                storeId, firstDay, nextMonthStart, LeaveStatusEnum.ACTIVE.getCode());
+        Map<LocalDate, Map<Long, String>> byDay = new TreeMap<>();
+        if (rows != null) {
+            for (LeaveCalendarRow row : rows) {
+                if (row == null || row.getDmId() == null || row.getStartDate() == null || row.getEndDate() == null) {
+                    continue;
+                }
+                LeaveTimeSupport.Interval interval = LeaveTimeSupport.of(
+                        row.getStartDate(), row.getEndDate(), row.getStartTime(), row.getEndTime());
+                if (interval.malformed()) {
+                    log.warn("请假记录时间字段不成对，按整日假处理：dmId={}, startDate={}, endDate={}",
+                            row.getDmId(), row.getStartDate(), row.getEndDate());
+                }
+                LocalDate from = row.getStartDate().isBefore(firstDay) ? firstDay : row.getStartDate();
+                LocalDate to = row.getEndDate().isAfter(lastDay) ? lastDay : row.getEndDate();
+                if (to.isBefore(from)) {
+                    continue;
+                }
+                String dmName = row.getDmName() != null ? row.getDmName() : ("DM" + row.getDmId());
+                for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+                    if (!interval.overlapsDay(day)) {
+                        continue;
+                    }
+                    byDay.computeIfAbsent(day, k -> new LinkedHashMap<>())
+                            .putIfAbsent(row.getDmId(), dmName);
+                }
+            }
+        }
+        List<CalendarLeaveDayResponse> result = new ArrayList<>();
+        for (Map.Entry<LocalDate, Map<Long, String>> e : byDay.entrySet()) {
+            List<CalendarLeaveDmResponse> dms = e.getValue().entrySet().stream()
+                    .map(dm -> new CalendarLeaveDmResponse(dm.getKey(), dm.getValue()))
+                    .sorted(Comparator.comparing(CalendarLeaveDmResponse::getDmName,
+                                    Comparator.nullsLast(String::compareTo))
+                            .thenComparing(CalendarLeaveDmResponse::getDmId))
+                    .collect(Collectors.toList());
+            if (!dms.isEmpty()) {
+                result.add(new CalendarLeaveDayResponse(e.getKey(), dms));
+            }
+        }
+        return result;
+    }
+
     private LocalDateTime[] validateInterval(LeaveCreateRequest request) {
         if (request.getStartDate() == null || request.getEndDate() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "请假日期不能为空");
@@ -189,8 +264,8 @@ public class LeaveRecordServiceImpl implements LeaveRecordService {
     }
 
     private void checkScheduleConflict(Long storeId, Long dmId, LocalDateTime startAt, LocalDateTime endAt) {
-        List<Schedule> conflicts = scheduleMapper.selectActiveByDmOverlap(storeId, dmId, startAt, endAt);
-        if (!conflicts.isEmpty()) {
+        List<Schedule> conflicts = scheduleMapper.selectActiveByDmOverlapForUpdate(storeId, dmId, startAt, endAt);
+        if (conflicts != null && !conflicts.isEmpty()) {
             String ids = conflicts.stream().map(s -> String.valueOf(s.getScheduleId()))
                     .collect(Collectors.joining(","));
             throw new BusinessException(ErrorCode.SCHEDULE_CONFLICT.getCode(),

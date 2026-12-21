@@ -1,6 +1,19 @@
 <template>
   <div class="schedule-create">
-    <el-card>
+    <!-- 已取消场次：不可编辑，提供返回详情路径 -->
+    <el-card v-if="cancelledBlock">
+      <el-alert
+        title="该排班已取消，不可编辑"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
+      <div style="margin-top: 16px">
+        <el-button type="primary" @click="goDetail">返回详情</el-button>
+      </div>
+    </el-card>
+
+    <el-card v-else>
       <template #header>
         <span>{{ isEdit ? '编辑排班' : '创建排班' }}</span>
       </template>
@@ -101,13 +114,17 @@
 
         <el-divider content-position="left">角色分配（主角必选，其余可选；同一 DM 可在同场兼任多个角色）</el-divider>
         <el-alert
-          v-if="form.scriptId && !loadError && scriptCharacters.length === 0"
+          v-if="form.scriptId && !loadError && !scriptLoading && scriptCharacters.length === 0"
           title="该剧本未配置角色，补齐前不可排班"
           type="warning"
           :closable="false"
           show-icon
           style="margin-bottom: 12px"
         />
+        <div v-if="candidateError" class="candidate-error">
+          <span>{{ candidateError }}</span>
+          <el-button link type="primary" size="small" @click="retryCandidates">重试</el-button>
+        </div>
         <el-form-item
           v-for="char in scriptCharacters"
           :key="char.characterId"
@@ -131,17 +148,22 @@
                 :key="dm.dmId"
                 :label="candidateLabel(dm)"
                 :value="dm.dmId"
+                :disabled="!!dm.disabled"
               />
             </el-select>
           </div>
           <div v-if="char.roleType === 1" class="lead-hint">
-            <el-tag v-if="autoFilled(char)" size="small" type="success">自动匹配</el-tag>
+            <el-tag v-if="isInvalidAssignment(char)" size="small" type="danger">原选择不可用，请重新选择</el-tag>
+            <el-tag v-else-if="autoFilled(char)" size="small" type="success">自动匹配</el-tag>
             <span v-else-if="reasonCodes[char.characterId] === 'NO_SKILL'" class="lead-warn">
-              尚未配置会演此角色的 DM
+              请在 DM 技能中添加本剧本（全角色）或对应角色
             </span>
             <span v-else-if="reasonCodes[char.characterId] === 'NO_AVAILABLE_DM'" class="lead-warn">
-              会演的 DM 当前均不可用，请调整时间或配置技能
+              会演的 DM 当前均不可用，请检查时间、请假和撞档
             </span>
+          </div>
+          <div v-else-if="isInvalidAssignment(char)" class="lead-hint">
+            <el-tag size="small" type="danger">原选择不可用，可重新选择或清除</el-tag>
           </div>
         </el-form-item>
 
@@ -180,7 +202,7 @@
           <el-input v-model="form.remark" type="textarea" :rows="3" placeholder="备注信息" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="submitting" :disabled="!!loadError || !!candidateError" @click="handleSubmit">
+          <el-button type="primary" :loading="submitting" :disabled="!canSubmit" @click="handleSubmit">
             保存
           </el-button>
           <el-button @click="handleCancel">取消</el-button>
@@ -191,7 +213,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -226,10 +248,19 @@ const assignments = reactive({})
 const previewData = ref(null)
 const loadError = ref('')
 const candidateError = ref('')
+const candidateLoading = ref(false)
+const scriptLoading = ref(false)
+const editLoading = ref(false)
+const candidateLoadedKey = ref('')
 const rowVersion = ref(0)
+const cancelledBlock = ref(false)
 
+let scriptDetailToken = 0
+let editDetailToken = 0
 let candidateToken = 0
 let previewToken = 0
+let suppressTimeWatcher = false
+let disposed = false
 
 const form = reactive({
   scriptId: null,
@@ -253,31 +284,84 @@ const rules = {
 
 const dmNameCache = computed(() => {
   const map = {}
-  for (const dm of dmStaffOptions.value) map[dm.dmId] = dm.name
+  for (const dm of dmStaffOptions.value) map[String(dm.dmId)] = dm.name
+  for (const list of Object.values(availableDms.value)) {
+    for (const dm of list || []) {
+      if (map[String(dm.dmId)] == null) map[String(dm.dmId)] = dm.dmName
+    }
+  }
   return map
 })
 
+function hasCompleteTime() {
+  return !!(form.scheduleDate && form.startTime && form.endDate && form.endTime)
+}
+
+function candidateKey() {
+  return [
+    form.scriptId,
+    form.scheduleDate,
+    form.startTime,
+    form.endDate,
+    form.endTime,
+    editId || '',
+  ].join('|')
+}
+
+function isCandidateFresh() {
+  return (
+    !candidateLoading.value &&
+    !candidateError.value &&
+    !scriptLoading.value &&
+    !editLoading.value &&
+    scriptCharacters.value.length > 0 &&
+    hasCompleteTime() &&
+    candidateLoadedKey.value === candidateKey()
+  )
+}
+
 function candidateLabel(dm) {
+  if (dm.placeholder) return dm.dmName
   const stars = dm.proficiency ? ' ' + '⭐'.repeat(dm.proficiency) : ''
   return dm.dmName + stars
+}
+
+function findCandidate(charId, dmId) {
+  const list = availableDms.value[charId] || []
+  return list.find((d) => String(d.dmId) === String(dmId))
+}
+
+function isInvalidAssignment(char) {
+  const current = assignments[char.characterId]
+  if (current == null || current === '') return false
+  if (!isCandidateFresh()) return false
+  return !findCandidate(char.characterId, current)
 }
 
 function candidateOptions(char) {
   const list = availableDms.value[char.characterId] || []
   const current = assignments[char.characterId]
-  if (current != null && current !== '' && !list.some((d) => String(d.dmId) === String(current))) {
-    const name = dmNameCache.value[current] || `DM ${current}`
-    return [...list, { dmId: current, dmName: name, proficiency: null }]
-  }
-  return list
+  if (current == null || current === '') return list
+  if (list.some((d) => String(d.dmId) === String(current))) return list
+  const name = dmNameCache.value[String(current)] || `DM ${current}`
+  const label = isInvalidAssignment(char) ? `${name}（当前不可用）` : name
+  return [...list, { dmId: current, dmName: label, proficiency: null, disabled: true, placeholder: true }]
 }
 
 function autoFilled(char) {
-  return selectionSource[char.characterId] === 'AUTO'
+  return selectionSource[char.characterId] === 'AUTO' && !isInvalidAssignment(char)
 }
 
 function onAssignmentChange(char, val) {
-  selectionSource[char.characterId] = val == null || val === '' ? 'EMPTY' : 'MANUAL'
+  const charId = char.characterId
+  if (val == null || val === '') {
+    delete assignments[charId]
+    selectionSource[charId] = 'EMPTY'
+  } else {
+    assignments[charId] = val
+    selectionSource[charId] = 'MANUAL'
+  }
+  applyAutoFill()
   schedulePreview()
 }
 
@@ -307,47 +391,71 @@ async function loadDmStaff() {
 }
 
 async function handleScriptChange(scriptId) {
+  if (disposed) return
+  // 先作废全部在途请求，再清理状态（不能 early return 后才递增）
+  scriptDetailToken += 1
+  candidateToken += 1
+  previewToken += 1
   selectedScript.value = scriptOptions.value.find((s) => String(s.scriptId) === String(scriptId)) || null
   form.playerCount = null
   scriptCharacters.value = []
   scriptVersion.value = null
   availableDms.value = {}
   reasonCodes.value = {}
+  candidateError.value = ''
+  candidateLoading.value = false
+  candidateLoadedKey.value = ''
+  scriptLoading.value = false
   previewData.value = null
   loadError.value = ''
-  candidateError.value = ''
   Object.keys(assignments).forEach((k) => delete assignments[k])
   Object.keys(selectionSource).forEach((k) => delete selectionSource[k])
   if (!scriptId) return
-  await loadScriptCharacters(scriptId)
+  const ok = await loadScriptCharacters(scriptId)
+  if (!ok || String(form.scriptId) !== String(scriptId)) return
   await refreshCandidates()
   schedulePreview()
 }
 
 async function loadScriptCharacters(scriptId) {
+  if (disposed) return false
+  const token = ++scriptDetailToken
+  scriptLoading.value = true
+  loadError.value = ''
+  scriptCharacters.value = []
+  scriptVersion.value = null
   try {
     const detail = await getScriptDetail(scriptId)
+    if (token !== scriptDetailToken || String(form.scriptId) !== String(scriptId)) return false
     scriptCharacters.value = detail.characters || []
     scriptVersion.value = detail.rowVersion
     loadError.value = ''
+    return true
   } catch {
+    if (token !== scriptDetailToken || String(form.scriptId) !== String(scriptId)) return false
     scriptCharacters.value = []
     scriptVersion.value = null
     loadError.value = '剧本详情加载失败，请刷新页面重试'
+    return false
+  } finally {
+    if (token === scriptDetailToken) scriptLoading.value = false
   }
-}
-
-function hasCompleteTime() {
-  return !!(form.scheduleDate && form.startTime && form.endDate && form.endTime)
 }
 
 async function refreshCandidates() {
-  if (!form.scriptId || !scriptCharacters.value.length || !hasCompleteTime()) {
+  if (disposed) return false
+  const token = ++candidateToken
+  const scriptId = form.scriptId
+  candidateError.value = ''
+  if (!scriptId || !scriptCharacters.value.length || !hasCompleteTime() || scriptVersion.value == null) {
     availableDms.value = {}
     reasonCodes.value = {}
-    return
+    candidateLoadedKey.value = ''
+    candidateLoading.value = false
+    return false
   }
-  const token = ++candidateToken
+  const key = candidateKey()
+  candidateLoading.value = true
   try {
     const res = await getAvailableDms({
       scriptId: form.scriptId,
@@ -357,7 +465,9 @@ async function refreshCandidates() {
       endTime: form.endTime,
       excludeScheduleId: editId,
     })
-    if (token !== candidateToken) return
+    if (token !== candidateToken || String(form.scriptId) !== String(scriptId) || key !== candidateKey()) {
+      return false
+    }
     const map = {}
     const reasons = {}
     ;(res || []).forEach((char) => {
@@ -367,11 +477,19 @@ async function refreshCandidates() {
     availableDms.value = map
     reasonCodes.value = reasons
     candidateError.value = ''
+    candidateLoadedKey.value = key
     applyAutoFill()
+    return true
   } catch {
-    if (token === candidateToken) {
+    if (token === candidateToken && String(form.scriptId) === String(scriptId) && key === candidateKey()) {
       candidateError.value = '候选加载失败，请重试'
+      availableDms.value = {}
+      reasonCodes.value = {}
+      candidateLoadedKey.value = ''
     }
+    return false
+  } finally {
+    if (token === candidateToken) candidateLoading.value = false
   }
 }
 
@@ -380,22 +498,18 @@ function applyAutoFill() {
     if (char.roleType !== 1) continue
     const charId = char.characterId
     const list = availableDms.value[charId] || []
-    const current = assignments[charId]
     const source = selectionSource[charId] || 'EMPTY'
-    if (source === 'MANUAL' || source === 'EXISTING') {
-      continue
-    }
-    if (current == null || current === '') {
+    if (source === 'AUTO' || source === 'EMPTY') {
       if (list.length === 1) {
+        // 唯一候选：人数为 1 时即使旧 AUTO 是甲、新候选是乙也更新
         assignments[charId] = list[0].dmId
         selectionSource[charId] = 'AUTO'
       } else {
+        if (source === 'AUTO') delete assignments[charId]
         selectionSource[charId] = 'EMPTY'
       }
-    } else if (source === 'AUTO' && list.length !== 1) {
-      delete assignments[charId]
-      selectionSource[charId] = 'EMPTY'
     }
+    // MANUAL / EXISTING 不静默替换
   }
 }
 
@@ -428,33 +542,91 @@ function buildPreviewPayload() {
   }
 }
 
+function previewKey(payload) {
+  if (!payload) return ''
+  return JSON.stringify({
+    s: payload.scriptId,
+    v: payload.scriptVersion,
+    d: payload.scheduleDate,
+    st: payload.startTime,
+    ed: payload.endDate,
+    et: payload.endTime,
+    a: payload.characterAssignments.map((x) => `${x.characterId}:${x.dmId}`),
+  })
+}
+
 async function schedulePreview() {
+  if (disposed) return
+  const token = ++previewToken
   const payload = buildPreviewPayload()
   if (!payload) {
     previewData.value = null
     return
   }
-  const token = ++previewToken
+  const key = previewKey(payload)
   try {
     const res = await previewNight(payload)
-    if (token !== previewToken) return
+    if (token !== previewToken || key !== previewKey(buildPreviewPayload())) return
     previewData.value = res
   } catch {
-    if (token === previewToken) previewData.value = null
+    if (token === previewToken && key === previewKey(buildPreviewPayload())) {
+      previewData.value = null
+    }
   }
+}
+
+async function retryCandidates() {
+  await refreshCandidates()
+  schedulePreview()
 }
 
 watch(
   () => [form.scheduleDate, form.startTime, form.endDate, form.endTime],
-  () => {
-    if (form.scriptId && scriptCharacters.value.length > 0) {
-      refreshCandidates()
-      schedulePreview()
+  async () => {
+    if (suppressTimeWatcher || disposed) return
+    // 时间变化先作废旧预览，避免旧分配搭配新时间展示
+    previewToken += 1
+    previewData.value = null
+    if (!form.scriptId || scriptCharacters.value.length === 0 || !hasCompleteTime()) {
+      candidateToken += 1
+      candidateLoading.value = false
+      availableDms.value = {}
+      reasonCodes.value = {}
+      candidateError.value = ''
+      candidateLoadedKey.value = ''
+      return
     }
+    await refreshCandidates()
+    schedulePreview()
   }
 )
 
+const canSubmit = computed(() => {
+  return (
+    !submitting.value &&
+    !cancelledBlock.value &&
+    !editLoading.value &&
+    !scriptLoading.value &&
+    !loadError.value &&
+    !candidateError.value &&
+    !candidateLoading.value &&
+    scriptCharacters.value.length > 0 &&
+    hasCompleteTime() &&
+    isCandidateFresh()
+  )
+})
+
 async function handleSubmit() {
+  if (!canSubmit.value) {
+    if (candidateError.value) {
+      ElMessage.warning('候选加载失败，请重试')
+    } else if (candidateLoading.value) {
+      ElMessage.warning('候选仍在加载，请稍候')
+    } else if (isCandidateFresh() === false) {
+      ElMessage.warning('候选尚未就绪，请稍候或重试')
+    }
+    return
+  }
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
   if (loadError.value || candidateError.value) return
@@ -462,19 +634,20 @@ async function handleSubmit() {
     ElMessage.warning('该剧本未配置角色，无法排班')
     return
   }
-  let autoCount = 0
-  let missingCount = 0
   for (const char of scriptCharacters.value) {
-    if (char.roleType !== 1) continue
-    if (!assignments[char.characterId]) {
-      missingCount++
-    } else if (autoFilled(char)) {
-      autoCount++
+    const dmId = assignments[char.characterId]
+    if (char.roleType === 1 && (dmId == null || dmId === '')) {
+      ElMessage.warning(`主角「${char.name}」尚未选择 DM`)
+      return
     }
   }
-  if (missingCount > 0) {
-    ElMessage.warning(`仍有 ${missingCount} 个主角未选择 DM`)
-    return
+  // 按与当前表单匹配的最新候选逐项校验所有非空分配
+  for (const char of scriptCharacters.value) {
+    const dmId = assignments[char.characterId]
+    if (dmId != null && dmId !== '' && !findCandidate(char.characterId, dmId)) {
+      ElMessage.warning(`角色「${char.name}」的 DM 分配已失效，请重新选择`)
+      return
+    }
   }
   const list = buildAssignments()
   if (!list.length) {
@@ -514,6 +687,10 @@ function handleCancel() {
   router.push(isEdit ? `/schedules/${editId}` : '/schedules')
 }
 
+function goDetail() {
+  router.push(`/schedules/${editId}`)
+}
+
 onMounted(async () => {
   await Promise.all([loadScripts(), loadDmStaff()])
   if (isEdit) {
@@ -522,8 +699,22 @@ onMounted(async () => {
 })
 
 async function loadForEdit() {
+  const token = ++editDetailToken
+  scriptDetailToken += 1
+  candidateToken += 1
+  previewToken += 1
+  editLoading.value = true
+  loadError.value = ''
+  cancelledBlock.value = false
   try {
     const detail = await getScheduleDetail(editId)
+    if (token !== editDetailToken) return
+    if (Number(detail.status) === 5) {
+      cancelledBlock.value = true
+      loadError.value = '已取消排班不可编辑'
+      return
+    }
+    suppressTimeWatcher = true
     form.scriptId = detail.scriptId
     form.scheduleDate = detail.scheduleDate
     form.startTime = (detail.startTime || '').slice(0, 5)
@@ -534,7 +725,6 @@ async function loadForEdit() {
     form.remark = detail.remark || ''
     rowVersion.value = detail.rowVersion
     selectedScript.value = scriptOptions.value.find((s) => String(s.scriptId) === String(detail.scriptId)) || null
-
     Object.keys(assignments).forEach((k) => delete assignments[k])
     Object.keys(selectionSource).forEach((k) => delete selectionSource[k])
     if (detail.characterAssignments) {
@@ -543,13 +733,28 @@ async function loadForEdit() {
         selectionSource[a.characterId] = 'EXISTING'
       }
     }
-    await loadScriptCharacters(detail.scriptId)
+    await nextTick()
+    suppressTimeWatcher = false
+    const ok = await loadScriptCharacters(detail.scriptId)
+    if (!ok || String(form.scriptId) !== String(detail.scriptId)) return
     await refreshCandidates()
-    await schedulePreview()
+    schedulePreview()
   } catch {
-    loadError.value = '排班详情加载失败，无法编辑或提交'
+    if (token === editDetailToken) {
+      loadError.value = '排班详情加载失败，无法编辑或提交'
+    }
+  } finally {
+    if (token === editDetailToken) editLoading.value = false
   }
 }
+
+onBeforeUnmount(() => {
+  disposed = true
+  scriptDetailToken += 1
+  editDetailToken += 1
+  candidateToken += 1
+  previewToken += 1
+})
 </script>
 
 <style scoped>
@@ -582,6 +787,14 @@ async function loadForEdit() {
 .lead-warn {
   color: #e6a23c;
   font-size: 12px;
+}
+.candidate-error {
+  color: #f56c6c;
+  font-size: 13px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .preview-box {
   background: #f5f7fa;

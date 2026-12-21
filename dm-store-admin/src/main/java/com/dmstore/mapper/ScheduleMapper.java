@@ -2,6 +2,7 @@ package com.dmstore.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.dmstore.dto.ConflictRow;
+import com.dmstore.dto.ScheduleAssignmentRow;
 import com.dmstore.entity.Schedule;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -57,6 +58,23 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
                                            @Param("dmId") Long dmId,
                                            @Param("startsAt") LocalDateTime startsAt,
                                            @Param("endsAt") LocalDateTime endsAt);
+
+    /** 请假冲突校验的当前读版本（锁定匹配排班行，避免 REPEATABLE READ 复用旧快照） */
+    List<Schedule> selectActiveByDmOverlapForUpdate(@Param("storeId") Long storeId,
+                                                    @Param("dmId") Long dmId,
+                                                    @Param("startsAt") LocalDateTime startsAt,
+                                                    @Param("endsAt") LocalDateTime endsAt);
+
+    /** 删除技能前守卫：按门店/剧本/DM 查询进行中或未来未取消场次的角色分配 */
+    List<ScheduleAssignmentRow> selectFutureAssignmentsByDmScript(@Param("storeId") Long storeId,
+                                                                  @Param("scriptId") Long scriptId,
+                                                                  @Param("dmId") Long dmId,
+                                                                  @Param("asOf") LocalDateTime asOf);
+
+    /** 删除剧本前守卫：查询进行中或未来的未取消排班（不依赖是否有角色分配） */
+    List<Schedule> selectBlockingSchedulesForScript(@Param("storeId") Long storeId,
+                                                    @Param("scriptId") Long scriptId,
+                                                    @Param("asOf") LocalDateTime asOf);
 
     /** 删除角色技能前守卫：该 DM 是否仍有进行中/未来有效排班引用该角色 */
     @Select("SELECT DISTINCT s.* FROM `schedule` s JOIN schedule_character_assignment a " +

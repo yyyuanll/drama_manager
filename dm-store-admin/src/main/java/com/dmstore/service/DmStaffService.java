@@ -1,6 +1,7 @@
 package com.dmstore.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.dmstore.dto.request.DmSkillBatchRequest;
 import com.dmstore.dto.request.DmSkillRequest;
 import com.dmstore.dto.request.DmStaffCreateRequest;
 import com.dmstore.dto.response.DmSkillResponse;
@@ -29,6 +30,9 @@ public interface DmStaffService {
 
     /** 为DM添加技能 */
     DmSkillResponse addSkill(Long dmId, DmSkillRequest request);
+
+    /** 批量新增具体角色技能（仅新增显式提交项，整批原子） */
+    List<DmSkillResponse> addSkillBatch(Long dmId, DmSkillBatchRequest request);
 
     /** 移除DM技能 */
     void removeSkill(Long dmId, Long skillId);

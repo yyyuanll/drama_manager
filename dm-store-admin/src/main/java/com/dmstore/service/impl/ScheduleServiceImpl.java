@@ -41,6 +41,8 @@ import com.dmstore.mapper.SeatLockRecordMapper;
 import com.dmstore.mapper.StoreMapper;
 import com.dmstore.service.PayrollService;
 import com.dmstore.service.ScheduleService;
+import com.dmstore.service.support.DmSkillMatcher;
+import com.dmstore.service.support.LeaveTimeSupport;
 import com.dmstore.service.support.NightAllowanceCalculator;
 import com.dmstore.service.support.NightRuleSnapshot;
 import com.dmstore.service.support.NightTierCalculator;
@@ -95,6 +97,7 @@ public class ScheduleServiceImpl implements ScheduleService {
     private final PayrollService payrollService;
     private final NightAllowanceCalculator calculator;
     private final NightTierCalculator nightTierCalculator;
+    private final DmSkillMatcher dmSkillMatcher;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
     private final Clock clock;
@@ -178,6 +181,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         Schedule schedule = scheduleMapper.lockById(storeId, scheduleId);
         if (schedule == null) {
             throw new BusinessException(ErrorCode.SCHEDULE_NOT_FOUND);
+        }
+        if (Objects.equals(schedule.getStatus(), ScheduleStatusEnum.CANCELLED.getCode())) {
+            throw new BusinessException(ErrorCode.CONFLICT.getCode(), "已取消排班不可编辑");
         }
         if (request.getRowVersion() == null || !request.getRowVersion().equals(schedule.getRowVersion())) {
             throw new BusinessException(ErrorCode.STALE_VERSION.getCode(),
@@ -294,6 +300,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                 .eq(Schedule::getScheduleId, scheduleId)
                 .eq(Schedule::getStoreId, storeId)
                 .eq(Schedule::getRowVersion, request.getRowVersion())
+                .ne(Schedule::getStatus, ScheduleStatusEnum.CANCELLED.getCode())
                 .set(Schedule::getScriptId, request.getScriptId())
                 .set(Schedule::getScheduleDate, request.getScheduleDate())
                 .set(Schedule::getStartTime, request.getStartTime())
@@ -470,33 +477,16 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "结束时间必须晚于开始时间");
         }
 
-        // 在职且入职不晚于开场日、未离职（或离职日晚于开场日）的 DM
-        List<DmStaff> activeDms = dmStaffMapper.selectList(new LambdaQueryWrapper<DmStaff>()
-                .eq(DmStaff::getStoreId, storeId)
-                .eq(DmStaff::getStatus, 1)
-                .le(DmStaff::getJoinedAt, scheduleDate)
-                .and(w -> w.isNull(DmStaff::getLeftAt).or().ge(DmStaff::getLeftAt, scheduleDate))
-                .orderByAsc(DmStaff::getName)
-                .orderByAsc(DmStaff::getDmId));
+        // 本店在职且符合在职日期边界的 DM（与保存校验共用同一判定）
+        List<DmStaff> activeDms = loadEmployedDms(storeId, scheduleDate);
         Map<Long, DmStaff> activeDmMap = activeDms.stream()
                 .collect(Collectors.toMap(DmStaff::getDmId, d -> d, (a, b) -> a));
         Set<Long> activeDmIds = activeDmMap.keySet();
 
-        // 本剧本全部有效类型 3 角色技能（按角色 -> DM -> 熟练度）
+        // 主角资格：整本（类型 2）与具体角色（类型 3）取并集，按角色 -> DM -> 有效熟练度
         List<Long> charIds = chars.stream().map(ScriptCharacter::getCharacterId).collect(Collectors.toList());
-        Map<Long, Map<Long, Integer>> skillMap = new HashMap<>();
-        if (!activeDmIds.isEmpty()) {
-            List<DmSkill> skills = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
-                    .eq(DmSkill::getSkillType, 3)
-                    .eq(DmSkill::getRefId, scriptId)
-                    .in(DmSkill::getCharacterId, charIds));
-            for (DmSkill s : skills) {
-                if (s.getDmId() != null && activeDmIds.contains(s.getDmId()) && s.getCharacterId() != null) {
-                    skillMap.computeIfAbsent(s.getCharacterId(), k -> new HashMap<>())
-                            .putIfAbsent(s.getDmId(), s.getProficiency());
-                }
-            }
-        }
+        Map<Long, Map<Long, Integer>> skillMap = dmSkillMatcher.loadMatrix(
+                storeId, scriptId, activeDmIds, charIds);
 
         // 请假（半开区间精确判定）
         Set<Long> onLeaveDmIds = new HashSet<>();
@@ -542,6 +532,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                     resp.setAvailableDms(Collections.emptyList());
                 } else {
                     List<Long> sorted = charSkills.keySet().stream()
+                            .filter(activeDmMap::containsKey)
                             .filter(dmId -> !onLeaveDmIds.contains(dmId) && !conflictDmIds.contains(dmId))
                             .sorted((a, b) -> {
                                 int cmp = Integer.compare(
@@ -874,6 +865,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                 throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
                         dm.getName() + " 非在职状态，不可排班");
             }
+            validateEmployedOn(dm, request.getScheduleDate());
         }
         // 请假校验（半开区间精确判定）
         List<LeaveRecord> leaves = leaveRecordMapper.selectList(new LambdaQueryWrapper<LeaveRecord>()
@@ -890,7 +882,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                         name + " 在 " + lv.getStartDate() + " 已请假，与排班时段冲突");
             }
         }
-        // 主角技能校验（严格：必须精确到角色，无技能不放行，不回退全员）
+        // 主角技能校验：与候选共用同一批量认定逻辑，逐角色检查 (characterId, dmId)
         Set<Long> leadCharIds = new HashSet<>();
         Set<Long> majorDmIds = new TreeSet<>();
         for (CharacterAssignmentItem item : items) {
@@ -900,40 +892,21 @@ public class ScheduleServiceImpl implements ScheduleService {
                 majorDmIds.add(item.getDmId());
             }
         }
-        Map<Long, Set<Long>> skilledByChar = new HashMap<>();
-        if (!leadCharIds.isEmpty()) {
-            List<DmSkill> skills = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
-                    .eq(DmSkill::getSkillType, 3)
-                    .eq(DmSkill::getRefId, script.getScriptId())
-                    .in(DmSkill::getCharacterId, leadCharIds));
-            Set<Long> skillDmIds = skills.stream().map(DmSkill::getDmId).filter(Objects::nonNull)
-                    .collect(Collectors.toSet());
-            Set<Long> storeSkillDmIds = new HashSet<>();
-            if (!skillDmIds.isEmpty()) {
-                for (DmStaff d : dmStaffMapper.selectBatchIds(skillDmIds)) {
-                    if (Objects.equals(d.getStoreId(), storeId)) {
-                        storeSkillDmIds.add(d.getDmId());
-                    }
-                }
-            }
-            for (DmSkill s : skills) {
-                if (s.getCharacterId() != null && storeSkillDmIds.contains(s.getDmId())) {
-                    skilledByChar.computeIfAbsent(s.getCharacterId(), k -> new HashSet<>())
-                            .add(s.getDmId());
-                }
-            }
-        }
+        Map<Long, Map<Long, Integer>> skillMatrix = leadCharIds.isEmpty()
+                ? Collections.emptyMap()
+                : dmSkillMatcher.loadMatrix(storeId, script.getScriptId(), dmIds, leadCharIds);
         for (CharacterAssignmentItem item : items) {
             ScriptCharacter sc = charMap.get(item.getCharacterId());
             if (!Objects.equals(sc.getRoleType(), 1)) {
                 continue;
             }
-            Set<Long> skilled = skilledByChar.get(item.getCharacterId());
-            if (skilled == null || !skilled.contains(item.getDmId())) {
+            Map<Long, Integer> qualified = skillMatrix.getOrDefault(item.getCharacterId(), Collections.emptyMap());
+            if (!qualified.containsKey(item.getDmId())) {
                 DmStaff dm = dmMap.get(item.getDmId());
                 String name = dm != null ? dm.getName() : "DM" + item.getDmId();
                 throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
-                        name + " 不具备角色「" + sc.getName() + "」的技能");
+                        name + " 不具备剧本《" + script.getName() + "》角色「" + sc.getName()
+                                + "」的技能（需添加本剧本整本技能或该角色技能），请刷新后重试");
             }
         }
         // 跨场主角冲突（同场多角不判撞档）
@@ -969,16 +942,46 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     private boolean leaveOverlaps(LeaveRecord lv, LocalDateTime startsAt, LocalDateTime endsAt) {
-        LocalDateTime leaveStart;
-        LocalDateTime leaveEnd;
-        if (lv.getStartTime() != null && lv.getEndTime() != null) {
-            leaveStart = LocalDateTime.of(lv.getStartDate(), lv.getStartTime());
-            leaveEnd = LocalDateTime.of(lv.getEndDate(), lv.getEndTime());
-        } else {
-            leaveStart = lv.getStartDate().atStartOfDay();
-            leaveEnd = lv.getEndDate().plusDays(1).atStartOfDay();
+        return LeaveTimeSupport.of(lv).overlaps(startsAt, endsAt);
+    }
+
+    /** 本店在职员工列表中符合在职日期边界的员工（所有角色适用，按开场日期判定） */
+    private List<DmStaff> loadEmployedDms(Long storeId, LocalDate scheduleDate) {
+        List<DmStaff> active = dmStaffMapper.selectList(new LambdaQueryWrapper<DmStaff>()
+                .eq(DmStaff::getStoreId, storeId)
+                .eq(DmStaff::getStatus, 1)
+                .orderByAsc(DmStaff::getName)
+                .orderByAsc(DmStaff::getDmId));
+        if (active == null) {
+            return Collections.emptyList();
         }
-        return leaveStart.isBefore(endsAt) && leaveEnd.isAfter(startsAt);
+        return active.stream().filter(d -> isEmployedOn(d, scheduleDate)).collect(Collectors.toList());
+    }
+
+    /** 入职日不晚于开场日、离职日为空或不早于开场日；入职日为空不得扩大范围 */
+    private boolean isEmployedOn(DmStaff dm, LocalDate scheduleDate) {
+        if (dm == null || scheduleDate == null || dm.getJoinedAt() == null) {
+            return false;
+        }
+        if (dm.getJoinedAt().isAfter(scheduleDate)) {
+            return false;
+        }
+        return dm.getLeftAt() == null || !dm.getLeftAt().isBefore(scheduleDate);
+    }
+
+    private void validateEmployedOn(DmStaff dm, LocalDate scheduleDate) {
+        if (dm.getJoinedAt() == null) {
+            throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
+                    dm.getName() + " 入职日期为空，请先核对员工资料后再排班");
+        }
+        if (dm.getJoinedAt().isAfter(scheduleDate)) {
+            throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
+                    dm.getName() + " 在 " + scheduleDate + " 尚未入职，不可排班");
+        }
+        if (dm.getLeftAt() != null && dm.getLeftAt().isBefore(scheduleDate)) {
+            throw new BusinessException(ErrorCode.DM_NOT_AVAILABLE.getCode(),
+                    dm.getName() + " 在 " + scheduleDate + " 已离职，不可排班");
+        }
     }
 
     private ScheduleCharacterAssignment buildAssignmentFromCharacter(Long storeId, Long scheduleId,

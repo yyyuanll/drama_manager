@@ -3,6 +3,9 @@ package com.dmstore.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.dmstore.dto.ScheduleAssignmentRow;
+import com.dmstore.dto.request.DmSkillBatchItem;
+import com.dmstore.dto.request.DmSkillBatchRequest;
 import com.dmstore.dto.request.DmSkillRequest;
 import com.dmstore.dto.request.DmStaffCreateRequest;
 import com.dmstore.dto.request.ScriptSkillGroupRequest;
@@ -26,6 +29,7 @@ import com.dmstore.mapper.ScriptCharacterMapper;
 import com.dmstore.mapper.ScriptMapper;
 import com.dmstore.mapper.StoreMapper;
 import com.dmstore.service.DmStaffService;
+import com.dmstore.service.support.DmSkillMatcher;
 import com.dmstore.util.MoneyUtil;
 import com.dmstore.util.SecurityUtil;
 import com.dmstore.util.SnowflakeIdUtil;
@@ -57,6 +61,7 @@ public class DmStaffServiceImpl implements DmStaffService {
     private final ScriptCharacterMapper scriptCharacterMapper;
     private final ScheduleMapper scheduleMapper;
     private final StoreMapper storeMapper;
+    private final DmSkillMatcher dmSkillMatcher;
     private final SecurityUtil securityUtil;
     private final SnowflakeIdUtil snowflakeIdUtil;
 
@@ -188,26 +193,33 @@ public class DmStaffServiceImpl implements DmStaffService {
     @Transactional
     public DmSkillResponse addSkill(Long dmId, DmSkillRequest request) {
         Long storeId = requireStoreId();
-        DmStaff staff = dmStaffMapper.selectById(dmId);
-        if (staff == null || !Objects.equals(staff.getStoreId(), storeId)) {
+        storeMapper.lockStore(storeId);
+        DmStaff staff = dmStaffMapper.lockById(storeId, dmId);
+        if (staff == null) {
             throw new BusinessException(ErrorCode.DM_NOT_FOUND);
         }
 
-        if (request.getSkillType() == 1 && (request.getRefName() == null || request.getRefName().isBlank())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "剧本类型技能必须指定类型名称");
-        }
-        if (request.getSkillType() == 2 && request.getRefId() == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "剧本技能必须指定剧本ID");
-        }
-        String refName = request.getRefName();
-        if (request.getSkillType() == 3) {
+        int skillType = request.getSkillType();
+        String refName;
+        if (skillType == 1) {
+            if (request.getRefName() == null || request.getRefName().isBlank()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "剧本类型技能必须指定类型名称");
+            }
+            refName = request.getRefName();
+        } else if (skillType == 2) {
+            if (request.getRefId() == null) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "剧本技能必须指定剧本ID");
+            }
+            if (request.getCharacterId() != null) {
+                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "具体剧本技能不接受角色ID");
+            }
+            Script script = requireActiveScript(storeId, request.getRefId());
+            refName = script.getName();
+        } else if (skillType == 3) {
             if (request.getRefId() == null || request.getCharacterId() == null) {
                 throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "角色技能必须指定剧本ID与角色ID");
             }
-            Script script = scriptMapper.selectById(request.getRefId());
-            if (script == null || !Objects.equals(script.getStoreId(), storeId)) {
-                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "角色所属剧本不存在");
-            }
+            requireActiveScript(storeId, request.getRefId());
             ScriptCharacter character = scriptCharacterMapper.selectById(request.getCharacterId());
             if (character == null
                     || !Objects.equals(character.getScriptId(), request.getRefId())
@@ -215,11 +227,13 @@ public class DmStaffServiceImpl implements DmStaffService {
                 throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "角色不属于指定剧本或已删除");
             }
             refName = character.getName();
+        } else {
+            throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "技能类型值无效");
         }
 
         LambdaQueryWrapper<DmSkill> existWrapper = new LambdaQueryWrapper<>();
-        existWrapper.eq(DmSkill::getDmId, dmId).eq(DmSkill::getSkillType, request.getSkillType());
-        if (request.getSkillType() == 3) {
+        existWrapper.eq(DmSkill::getDmId, dmId).eq(DmSkill::getSkillType, skillType);
+        if (skillType == 3) {
             existWrapper.eq(DmSkill::getCharacterId, request.getCharacterId());
         } else if (request.getRefId() != null) {
             existWrapper.eq(DmSkill::getRefId, request.getRefId());
@@ -230,16 +244,17 @@ public class DmStaffServiceImpl implements DmStaffService {
             throw new BusinessException(ErrorCode.CONFLICT.getCode(), "该技能已存在");
         }
 
+        LocalDateTime now = LocalDateTime.now();
         DmSkill skill = new DmSkill();
         skill.setSkillId(snowflakeIdUtil.nextId());
         skill.setDmId(dmId);
-        skill.setSkillType(request.getSkillType());
+        skill.setSkillType(skillType);
         skill.setRefId(request.getRefId());
         skill.setRefName(refName != null ? refName : "");
         skill.setProficiency(request.getProficiency() != null ? request.getProficiency() : 2);
-        skill.setCharacterId(request.getSkillType() == 3 ? request.getCharacterId() : null);
-        skill.setCreatedAt(LocalDateTime.now());
-        skill.setUpdatedAt(LocalDateTime.now());
+        skill.setCharacterId(skillType == 3 ? request.getCharacterId() : null);
+        skill.setCreatedAt(now);
+        skill.setUpdatedAt(now);
         dmSkillMapper.insert(skill);
         bumpStaffVersion(storeId, dmId, staff.getRowVersion());
         return DmSkillResponse.from(skill);
@@ -247,28 +262,193 @@ public class DmStaffServiceImpl implements DmStaffService {
 
     @Override
     @Transactional
+    public List<DmSkillResponse> addSkillBatch(Long dmId, DmSkillBatchRequest request) {
+        Long storeId = requireStoreId();
+        storeMapper.lockStore(storeId);
+        DmStaff staff = dmStaffMapper.lockById(storeId, dmId);
+        if (staff == null) {
+            throw new BusinessException(ErrorCode.DM_NOT_FOUND);
+        }
+        if (request == null || request.getRowVersion() == null
+                || !request.getRowVersion().equals(staff.getRowVersion())) {
+            throw new BusinessException(ErrorCode.STALE_VERSION.getCode(),
+                    "DM已被修改，请刷新后重试（当前版本：" + staff.getRowVersion() + "）");
+        }
+        List<DmSkillBatchItem> items = request.getItems();
+        if (items == null || items.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(), "技能批次不能为空");
+        }
+        Set<Long> seenChars = new HashSet<>();
+        Set<Long> scriptIds = new HashSet<>();
+        Set<Long> charIds = new HashSet<>();
+        for (int i = 0; i < items.size(); i++) {
+            DmSkillBatchItem item = items.get(i);
+            if (item == null || item.getRefId() == null || item.getCharacterId() == null
+                    || item.getProficiency() == null
+                    || item.getProficiency() < 1 || item.getProficiency() > 4) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(),
+                        "第" + (i + 1) + "项技能无效（需包含剧本、角色与1-4星熟练度）");
+            }
+            if (!seenChars.add(item.getCharacterId())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST.getCode(),
+                        "角色技能重复：" + item.getCharacterId());
+            }
+            scriptIds.add(item.getRefId());
+            charIds.add(item.getCharacterId());
+        }
+        Map<Long, Script> scripts = loadScripts(storeId, scriptIds);
+        for (Long scriptId : scriptIds) {
+            Script script = scripts.get(scriptId);
+            if (script == null || !Objects.equals(script.getStatus(), ScriptStatusEnum.ACTIVE.getCode())) {
+                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(),
+                        "剧本不存在、已停用或不属于本店：" + scriptId);
+            }
+        }
+        Map<Long, ScriptCharacter> characters = loadCharacters(storeId, charIds);
+        for (DmSkillBatchItem item : items) {
+            ScriptCharacter ch = characters.get(item.getCharacterId());
+            if (ch == null || !Objects.equals(ch.getScriptId(), item.getRefId())) {
+                throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(),
+                        "角色不属于指定剧本或已删除：" + item.getCharacterId());
+            }
+        }
+        List<DmSkill> existing = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
+                .eq(DmSkill::getDmId, dmId)
+                .eq(DmSkill::getSkillType, 3)
+                .in(DmSkill::getCharacterId, charIds));
+        Set<Long> existingChars = existing == null ? Collections.emptySet()
+                : existing.stream().map(DmSkill::getCharacterId).filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+        for (DmSkillBatchItem item : items) {
+            if (existingChars.contains(item.getCharacterId())) {
+                throw new BusinessException(ErrorCode.CONFLICT.getCode(),
+                        "该角色技能已存在：" + characters.get(item.getCharacterId()).getName());
+            }
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        List<DmSkillResponse> result = new ArrayList<>();
+        for (DmSkillBatchItem item : items) {
+            ScriptCharacter ch = characters.get(item.getCharacterId());
+            DmSkill skill = new DmSkill();
+            skill.setSkillId(snowflakeIdUtil.nextId());
+            skill.setDmId(dmId);
+            skill.setSkillType(3);
+            skill.setRefId(item.getRefId());
+            skill.setRefName(ch.getName());
+            skill.setProficiency(item.getProficiency());
+            skill.setCharacterId(item.getCharacterId());
+            skill.setCreatedAt(now);
+            skill.setUpdatedAt(now);
+            dmSkillMapper.insert(skill);
+            result.add(DmSkillResponse.from(skill));
+        }
+        bumpStaffVersion(storeId, dmId, staff.getRowVersion());
+        return result;
+    }
+
+    @Override
+    @Transactional
     public void removeSkill(Long dmId, Long skillId) {
         Long storeId = requireStoreId();
-        DmStaff staff = dmStaffMapper.selectById(dmId);
-        if (staff == null || !Objects.equals(staff.getStoreId(), storeId)) {
+        storeMapper.lockStore(storeId);
+        DmStaff staff = dmStaffMapper.lockById(storeId, dmId);
+        if (staff == null) {
             throw new BusinessException(ErrorCode.DM_NOT_FOUND);
         }
         DmSkill skill = dmSkillMapper.selectById(skillId);
         if (skill == null || !Objects.equals(skill.getDmId(), dmId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND.getCode(), "技能不存在");
         }
-        if (skill.getSkillType() == 3 && skill.getCharacterId() != null) {
-            List<Schedule> future = scheduleMapper.selectFutureSchedulesByDmCharacter(
-                    storeId, dmId, skill.getCharacterId(), LocalDateTime.now());
-            if (!future.isEmpty()) {
-                throw new BusinessException(ErrorCode.SKILL_IN_USE.getCode(),
-                        "该角色技能仍被进行中或未来排班引用（排班ID: " + future.stream()
-                                .map(s -> String.valueOf(s.getScheduleId())).distinct()
-                                .collect(Collectors.joining(",")) + "），请先调班");
-            }
+        List<DmSkill> current = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
+                .eq(DmSkill::getDmId, dmId));
+        if (current == null) {
+            current = Collections.emptyList();
         }
+        List<DmSkill> remaining = current.stream()
+                .filter(s -> !Objects.equals(s.getSkillId(), skillId))
+                .collect(Collectors.toList());
+        assertRemovalAllowed(storeId, dmId, List.of(skill), remaining, LocalDateTime.now());
         dmSkillMapper.deleteById(skillId);
         bumpStaffVersion(storeId, dmId, staff.getRowVersion());
+    }
+
+    /** 校验剧本属于本店、未删除且启用 */
+    private Script requireActiveScript(Long storeId, Long scriptId) {
+        Script script = scriptMapper.selectById(scriptId);
+        if (script == null || !Objects.equals(script.getStoreId(), storeId)) {
+            throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "剧本不存在或不属于本店");
+        }
+        if (!Objects.equals(script.getStatus(), ScriptStatusEnum.ACTIVE.getCode())) {
+            throw new BusinessException(ErrorCode.DM_SKILL_INVALID.getCode(), "剧本已停用，不可配置技能");
+        }
+        return script;
+    }
+
+    /**
+     * 按移除后的最终技能集合核验进行中/未来排班：
+     * - 整本技能（类型 2）影响本剧本所有主角；移除后若仍有该角色具体技能则放行
+     * - 具体角色技能（类型 3）仅影响对应角色；有效整本可补足资格
+     * - 保留原有非主角具体技能引用保护，不扩展为配角需要技能
+     */
+    private void assertRemovalAllowed(Long storeId, Long dmId, List<DmSkill> removedSkills,
+                                      List<DmSkill> remainingSkills, LocalDateTime asOf) {
+        if (removedSkills == null || removedSkills.isEmpty()) {
+            return;
+        }
+        List<String> blocked = new ArrayList<>();
+        for (DmSkill removed : removedSkills) {
+            if (removed == null || removed.getRefId() == null) {
+                continue;
+            }
+            if (!Objects.equals(removed.getSkillType(), 2) && !Objects.equals(removed.getSkillType(), 3)) {
+                continue;
+            }
+            List<ScheduleAssignmentRow> rows = scheduleMapper.selectFutureAssignmentsByDmScript(
+                    storeId, removed.getRefId(), dmId, asOf);
+            if (rows == null || rows.isEmpty()) {
+                continue;
+            }
+            boolean whole = Objects.equals(removed.getSkillType(), 2);
+            for (ScheduleAssignmentRow row : rows) {
+                if (row == null || row.getCharacterId() == null) {
+                    continue;
+                }
+                boolean lead = Objects.equals(row.getRoleTypeSnapshot(), 1);
+                if (whole) {
+                    if (!lead) {
+                        // 整本技能不约束配角/客串排班
+                        continue;
+                    }
+                    if (!dmSkillMatcher.qualifies(remainingSkills, removed.getRefId(), dmId, row.getCharacterId())) {
+                        blocked.add(describeBlocked(row));
+                    }
+                } else {
+                    if (!Objects.equals(removed.getCharacterId(), row.getCharacterId())) {
+                        continue;
+                    }
+                    if (lead) {
+                        if (!dmSkillMatcher.qualifies(remainingSkills, removed.getRefId(), dmId, row.getCharacterId())) {
+                            blocked.add(describeBlocked(row));
+                        }
+                    } else {
+                        // 原有非主角具体技能引用保护
+                        blocked.add(describeBlocked(row));
+                    }
+                }
+            }
+        }
+        if (!blocked.isEmpty()) {
+            String detail = blocked.stream().distinct().collect(Collectors.joining("、"));
+            throw new BusinessException(ErrorCode.SKILL_IN_USE.getCode(),
+                    "移除后仍被进行中或未来排班引用/缺少技能资格（" + detail + "），请先调班");
+        }
+    }
+
+    private String describeBlocked(ScheduleAssignmentRow row) {
+        String charName = row.getCharacterNameSnapshot() != null
+                ? row.getCharacterNameSnapshot() : ("角色" + row.getCharacterId());
+        return "排班ID:" + row.getScheduleId() + "（角色:" + charName + "）";
     }
 
     @Override
@@ -354,8 +534,14 @@ public class DmStaffServiceImpl implements DmStaffService {
             return;
         }
         Map<String, SkillTarget> targets = validateScriptSkillGroups(storeId, groups);
-        List<DmSkill> current = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
-                .eq(DmSkill::getDmId, dmId).eq(DmSkill::getSkillType, 3));
+        List<DmSkill> allCurrent = dmSkillMapper.selectList(new LambdaQueryWrapper<DmSkill>()
+                .eq(DmSkill::getDmId, dmId));
+        if (allCurrent == null) {
+            allCurrent = Collections.emptyList();
+        }
+        List<DmSkill> current = allCurrent.stream()
+                .filter(s -> Objects.equals(s.getSkillType(), 3))
+                .collect(Collectors.toList());
 
         Set<Long> scriptIds = current.stream().map(DmSkill::getRefId).filter(Objects::nonNull)
                 .collect(Collectors.toSet());
@@ -376,37 +562,49 @@ public class DmStaffServiceImpl implements DmStaffService {
             }
         }
 
-        // 删除：可编辑但不在目标中的技能（先查未来排班占用）
-        for (Map.Entry<String, DmSkill> e : editableCurrent.entrySet()) {
-            if (!targets.containsKey(e.getKey())) {
-                DmSkill s = e.getValue();
-                List<Schedule> future = scheduleMapper.selectFutureSchedulesByDmCharacter(
-                        storeId, dmId, s.getCharacterId(), now);
-                if (!future.isEmpty()) {
-                    throw new BusinessException(ErrorCode.SKILL_IN_USE.getCode(),
-                            "角色技能仍被进行中或未来排班引用（排班ID: " + future.stream()
-                                    .map(x -> String.valueOf(x.getScheduleId())).distinct()
-                                    .collect(Collectors.joining(",")) + "），请先调班");
-                }
+        List<DmSkill> removed = editableCurrent.entrySet().stream()
+                .filter(e -> !targets.containsKey(e.getKey()))
+                .map(Map.Entry::getValue)
+                .collect(Collectors.toList());
+        List<SkillTarget> toInsertTargets = targets.values().stream()
+                .filter(t -> !editableCurrent.containsKey(t.key()))
+                .collect(Collectors.toList());
+
+        if (!removed.isEmpty()) {
+            // 按最终保留集合一次核验（已保留的整本/具体角色可互相兜底）
+            Set<Long> removedIds = removed.stream().map(DmSkill::getSkillId).collect(Collectors.toSet());
+            List<DmSkill> finalSkills = allCurrent.stream()
+                    .filter(s -> !removedIds.contains(s.getSkillId()))
+                    .collect(Collectors.toList());
+            for (SkillTarget t : toInsertTargets) {
+                DmSkill planned = new DmSkill();
+                planned.setDmId(dmId);
+                planned.setSkillType(3);
+                planned.setRefId(t.scriptId());
+                planned.setRefName(t.characterName());
+                planned.setCharacterId(t.characterId());
+                planned.setProficiency(2);
+                finalSkills.add(planned);
+            }
+            assertRemovalAllowed(storeId, dmId, removed, finalSkills, now);
+            for (DmSkill s : removed) {
                 dmSkillMapper.deleteById(s.getSkillId());
             }
         }
 
         // 插入：目标但当前缺失（含新建）
-        for (SkillTarget t : targets.values()) {
-            if (!editableCurrent.containsKey(t.key())) {
-                DmSkill skill = new DmSkill();
-                skill.setSkillId(snowflakeIdUtil.nextId());
-                skill.setDmId(dmId);
-                skill.setSkillType(3);
-                skill.setRefId(t.scriptId());
-                skill.setRefName(t.characterName());
-                skill.setProficiency(2);
-                skill.setCharacterId(t.characterId());
-                skill.setCreatedAt(now);
-                skill.setUpdatedAt(now);
-                dmSkillMapper.insert(skill);
-            }
+        for (SkillTarget t : toInsertTargets) {
+            DmSkill skill = new DmSkill();
+            skill.setSkillId(snowflakeIdUtil.nextId());
+            skill.setDmId(dmId);
+            skill.setSkillType(3);
+            skill.setRefId(t.scriptId());
+            skill.setRefName(t.characterName());
+            skill.setProficiency(2);
+            skill.setCharacterId(t.characterId());
+            skill.setCreatedAt(now);
+            skill.setUpdatedAt(now);
+            dmSkillMapper.insert(skill);
         }
     }
 
