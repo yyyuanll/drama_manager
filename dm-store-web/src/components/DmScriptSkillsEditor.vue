@@ -12,18 +12,13 @@
           :loading="scriptLoading"
           class="script-select"
           @update:model-value="(v) => onScriptChange(row, v)"
+          @end-reached="loadMoreScripts"
         >
           <el-option
             v-for="s in displayScriptOptions"
             :key="s.scriptId"
             :label="s.name"
             :value="s.scriptId"
-          />
-          <el-option
-            v-if="scriptHasMore"
-            :value="LOAD_MORE_VALUE"
-            :label="scriptLoading ? '加载中...' : '加载更多'"
-            class="load-more-option"
           />
         </el-select>
         <el-select
@@ -88,7 +83,8 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { getScripts, getScriptDetail } from '@/api/script'
+import { getScriptDetail } from '@/api/script'
+import { useScriptOptions } from '@/composables/useScriptOptions'
 import { CHARACTER_ROLE_TYPES } from '@/utils/constants'
 
 const props = defineProps({
@@ -96,22 +92,20 @@ const props = defineProps({
   existingSkills: { type: Array, default: () => [] },
 })
 
-const LOAD_MORE_VALUE = '__LOAD_MORE__'
 const PROFICIENCY_TEXTS = ['', '初学', '熟悉', '精通', '专家']
-const SCRIPT_PAGE_SIZE = 20
 
 let keySeq = 0
-let scriptReqToken = 0
 
 const rows = ref([])
 const lastError = ref('')
 
-const scriptOptions = ref([])
-const scriptLoading = ref(false)
-const scriptHasMore = ref(false)
-const scriptPage = ref(1)
-const scriptKeyword = ref('')
-const scriptError = ref(false)
+const {
+  options: scriptOptions,
+  loading: scriptLoading,
+  error: scriptError,
+  search: searchScripts,
+  loadMore: loadMoreScripts,
+} = useScriptOptions()
 
 const existingCharacterIds = computed(() => {
   const set = new Set()
@@ -154,60 +148,6 @@ function findScriptName(scriptId) {
   return opt ? opt.name : ''
 }
 
-async function fetchScriptsPage({ keyword = '', page = 1, append = false } = {}) {
-  if (append) {
-    if (scriptLoading.value || !scriptHasMore.value) return
-  } else {
-    scriptKeyword.value = keyword || ''
-    scriptPage.value = 1
-    scriptError.value = false
-  }
-  const token = append ? scriptReqToken : ++scriptReqToken
-  scriptLoading.value = true
-  try {
-    const res = await getScripts({
-      page,
-      size: SCRIPT_PAGE_SIZE,
-      status: 1,
-      keyword: keyword || undefined,
-    })
-    if (token !== scriptReqToken) return
-    if (append && keyword !== scriptKeyword.value) return
-    const records = res.records || []
-    if (append) {
-      const seen = new Set(scriptOptions.value.map((s) => String(s.scriptId)))
-      const next = records.filter((s) => !seen.has(String(s.scriptId)))
-      scriptOptions.value = [...scriptOptions.value, ...next]
-    } else {
-      scriptOptions.value = records
-    }
-    scriptPage.value = page
-    const total = Number(res.total || 0)
-    scriptHasMore.value = scriptOptions.value.length < total
-    scriptError.value = false
-  } catch {
-    if (token === scriptReqToken) {
-      if (!append) {
-        scriptOptions.value = []
-        scriptHasMore.value = false
-        scriptError.value = true
-      }
-    }
-  } finally {
-    if (token === scriptReqToken) {
-      scriptLoading.value = false
-    }
-  }
-}
-
-function searchScripts(keyword) {
-  fetchScriptsPage({ keyword, page: 1, append: false })
-}
-
-function loadMoreScripts() {
-  fetchScriptsPage({ keyword: scriptKeyword.value, page: scriptPage.value + 1, append: true })
-}
-
 function addRow() {
   lastError.value = ''
   rows.value.push({
@@ -229,10 +169,6 @@ function removeRow(ri) {
 }
 
 async function onScriptChange(row, newValue) {
-  if (newValue === LOAD_MORE_VALUE) {
-    loadMoreScripts()
-    return
-  }
   const nextId = newValue == null || newValue === '' ? null : newValue
   if (String(nextId ?? '') === String(row.scriptId ?? '')) return
   if (row.selectedChars.length > 0) {
@@ -359,7 +295,7 @@ function reset() {
 
 defineExpose({ validate, buildItems, reset })
 
-fetchScriptsPage({ keyword: '', page: 1, append: false })
+searchScripts('')
 </script>
 
 <style scoped>

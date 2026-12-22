@@ -225,6 +225,7 @@
               :loading="scriptLoading"
               style="width: 100%"
               @update:model-value="onType2ScriptChange"
+              @end-reached="loadMoreScripts"
             >
               <el-option
                 v-for="s in displayScriptOptions"
@@ -232,13 +233,9 @@
                 :label="s.name"
                 :value="s.scriptId"
               />
-              <el-option
-                v-if="scriptHasMore"
-                :value="LOAD_MORE_VALUE"
-                :label="scriptLoading ? '加载中...' : '加载更多'"
-              />
             </el-select>
             <div class="hint">保存即会演该剧本全部角色（含后续新增角色），无需逐个勾选。</div>
+            <div v-if="scriptError" class="hint error-hint">剧本加载失败，请重新搜索</div>
           </el-form-item>
           <el-form-item label="熟练度" prop="proficiency">
             <el-rate v-model="skillForm.proficiency" :max="4" :texts="PROFICIENCY_TEXTS" show-text />
@@ -276,7 +273,7 @@ import {
   removeDmSkill,
   getSchedules,
 } from '@/api/schedule'
-import { getScripts } from '@/api/script'
+import { useScriptOptions } from '@/composables/useScriptOptions'
 import {
   DM_STATUS,
   EMPLOYMENT_TYPES,
@@ -290,9 +287,7 @@ import DmScriptSkillsEditor from '@/components/DmScriptSkillsEditor.vue'
 const route = useRoute()
 const router = useRouter()
 
-const LOAD_MORE_VALUE = '__LOAD_MORE__'
 const PROFICIENCY_TEXTS = ['', '初学', '熟悉', '精通', '专家']
-const SCRIPT_PAGE_SIZE = 20
 
 const formRef = ref(null)
 const skillsEditorRef = ref(null)
@@ -328,19 +323,19 @@ const skillRules = {
   skillType: [{ required: true, message: '请选择技能类型', trigger: 'change' }],
 }
 
-// Type 2 script remote search + pagination
-const scriptOptions = ref([])
-const scriptLoading = ref(false)
-const scriptHasMore = ref(false)
-const scriptPage = ref(1)
-const scriptKeyword = ref('')
-let scriptReqToken = 0
+// Type 2 script remote search + 滚动自动加载分页
+const {
+  options: scriptOptions,
+  loading: scriptLoading,
+  error: scriptError,
+  search: searchScripts,
+  loadMore: loadMoreScripts,
+} = useScriptOptions()
 
 const displayScriptOptions = computed(() => {
   const list = [...scriptOptions.value]
   if (
     skillForm.refId &&
-    skillForm.refId !== LOAD_MORE_VALUE &&
     !list.some((s) => String(s.scriptId) === String(skillForm.refId))
   ) {
     list.push({ scriptId: skillForm.refId, name: skillForm.refName || String(skillForm.refId) })
@@ -486,56 +481,7 @@ function onTabChange(name) {
 
 // ========== 技能弹窗 ==========
 
-async function fetchScriptsPage({ keyword = '', page = 1, append = false } = {}) {
-  if (append) {
-    if (scriptLoading.value || !scriptHasMore.value) return
-  } else {
-    scriptKeyword.value = keyword || ''
-    scriptPage.value = 1
-  }
-  const token = append ? scriptReqToken : ++scriptReqToken
-  scriptLoading.value = true
-  try {
-    const res = await getScripts({
-      page,
-      size: SCRIPT_PAGE_SIZE,
-      status: 1,
-      keyword: keyword || undefined,
-    })
-    if (token !== scriptReqToken) return
-    const records = res.records || []
-    if (append) {
-      if (keyword !== scriptKeyword.value) return
-      const seen = new Set(scriptOptions.value.map((s) => String(s.scriptId)))
-      scriptOptions.value = [...scriptOptions.value, ...records.filter((s) => !seen.has(String(s.scriptId)))]
-    } else {
-      scriptOptions.value = records
-    }
-    scriptPage.value = page
-    scriptHasMore.value = scriptOptions.value.length < Number(res.total || 0)
-  } catch {
-    if (token === scriptReqToken && !append) {
-      scriptOptions.value = []
-      scriptHasMore.value = false
-    }
-  } finally {
-    if (token === scriptReqToken) scriptLoading.value = false
-  }
-}
-
-function searchScripts(keyword) {
-  fetchScriptsPage({ keyword, page: 1, append: false })
-}
-
-function loadMoreScripts() {
-  fetchScriptsPage({ keyword: scriptKeyword.value, page: scriptPage.value + 1, append: true })
-}
-
 function onType2ScriptChange(v) {
-  if (v === LOAD_MORE_VALUE) {
-    loadMoreScripts()
-    return
-  }
   skillForm.refId = v == null || v === '' ? null : v
   const opt = displayScriptOptions.value.find((s) => String(s.scriptId) === String(v))
   skillForm.refName = opt ? opt.name : ''
@@ -555,7 +501,7 @@ function onSkillTypeChange() {
   skillFormRef.value?.clearValidate?.()
   skillsEditorRef.value?.reset?.()
   if (skillForm.skillType === 2 && scriptOptions.value.length === 0 && !scriptLoading.value) {
-    fetchScriptsPage({ keyword: '', page: 1, append: false })
+    searchScripts('')
   }
 }
 
@@ -694,7 +640,7 @@ watch(
 onMounted(() => {
   fetchDetail()
   fetchScheduleHistory()
-  fetchScriptsPage({ keyword: '', page: 1, append: false })
+  searchScripts('')
 })
 
 onBeforeRouteLeave(async () => {
@@ -743,5 +689,8 @@ onBeforeRouteLeave(async () => {
   color: #909399;
   font-size: 12px;
   margin-top: 4px;
+}
+.error-hint {
+  color: #f56c6c;
 }
 </style>
