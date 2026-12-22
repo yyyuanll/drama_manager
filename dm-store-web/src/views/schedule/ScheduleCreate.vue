@@ -138,7 +138,7 @@
             <el-select
               v-model="assignments[char.characterId]"
               :placeholder="char.roleType === 1 ? '选择DM（必选）' : '可选'"
-              :clearable="char.roleType !== 1"
+              clearable
               filterable
               style="flex: 1"
               @change="(v) => onAssignmentChange(char, v)"
@@ -151,6 +151,15 @@
                 :disabled="!!dm.disabled"
               />
             </el-select>
+            <el-button
+              v-if="hasAssignment(char)"
+              link
+              type="danger"
+              size="small"
+              @click="clearAssignment(char)"
+            >
+              移除
+            </el-button>
           </div>
           <div v-if="char.roleType === 1" class="lead-hint">
             <el-tag v-if="isInvalidAssignment(char)" size="small" type="danger">原选择不可用，请重新选择</el-tag>
@@ -352,16 +361,28 @@ function autoFilled(char) {
   return selectionSource[char.characterId] === 'AUTO' && !isInvalidAssignment(char)
 }
 
+function hasAssignment(char) {
+  const v = assignments[char.characterId]
+  return v != null && v !== ''
+}
+
 function onAssignmentChange(char, val) {
   const charId = char.characterId
   if (val == null || val === '') {
     delete assignments[charId]
-    selectionSource[charId] = 'EMPTY'
+    // 用户主动清空后不自动回填，避免选错后无法叉掉更改
+    selectionSource[charId] = 'CLEARED'
   } else {
     assignments[charId] = val
     selectionSource[charId] = 'MANUAL'
   }
   applyAutoFill()
+  schedulePreview()
+}
+
+function clearAssignment(char) {
+  delete assignments[char.characterId]
+  selectionSource[char.characterId] = 'CLEARED'
   schedulePreview()
 }
 
