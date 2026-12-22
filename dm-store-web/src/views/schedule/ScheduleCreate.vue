@@ -68,6 +68,7 @@
                 format="HH:mm"
                 value-format="HH:mm"
                 style="width: 100%"
+                @change="handleStartTimeChange"
               />
             </el-form-item>
           </el-col>
@@ -393,6 +394,46 @@ function handleScheduleDateChange(val) {
   }
 }
 
+function addDays(dateStr, days) {
+  if (!dateStr || !days) return dateStr
+  const d = new Date(dateStr + 'T00:00:00')
+  d.setDate(d.getDate() + days)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+// 根据剧本时长计算结束时间（支持跨夜）
+function computeEndFromStart(startTime) {
+  const duration = selectedScript.value ? Number(selectedScript.value.durationHours) : null
+  if (!startTime || duration == null || !isFinite(duration) || duration <= 0) return null
+  const parts = String(startTime).split(':')
+  const h = Number(parts[0])
+  const m = Number(parts[1])
+  if (!isFinite(h) || !isFinite(m)) return null
+  const totalMinutes = h * 60 + m + Math.round(duration * 60)
+  const dayOffset = Math.floor(totalMinutes / 1440)
+  const remain = totalMinutes - dayOffset * 1440
+  const eh = Math.floor(remain / 60)
+  const em = remain % 60
+  return {
+    endTime: String(eh).padStart(2, '0') + ':' + String(em).padStart(2, '0'),
+    dayOffset,
+  }
+}
+
+// 开始时间填写后，按剧本时长自动填预期结束时间（可再手动修改）
+function handleStartTimeChange(val) {
+  if (!val) return
+  const r = computeEndFromStart(val)
+  if (!r) return
+  form.endTime = r.endTime
+  if (form.scheduleDate) {
+    form.endDate = addDays(form.scheduleDate, r.dayOffset)
+  }
+}
+
 async function loadScripts() {
   try {
     const res = await getScripts({ page: 1, size: 999, status: 1 })
@@ -418,6 +459,7 @@ async function handleScriptChange(scriptId) {
   candidateToken += 1
   previewToken += 1
   selectedScript.value = scriptOptions.value.find((s) => String(s.scriptId) === String(scriptId)) || null
+  if (form.startTime) handleStartTimeChange(form.startTime)
   form.playerCount = null
   scriptCharacters.value = []
   scriptVersion.value = null
